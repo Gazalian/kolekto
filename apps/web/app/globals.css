@@ -8,7 +8,10 @@
 
 @theme inline {
   --color-bg: var(--color-bg);
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  /* Manrope (Brand Book typography). The variables come from next/font in
+     app/layout.tsx; the fallbacks cover the naira sign, which Manrope lacks. */
+  --font-sans: var(--font-manrope), Roboto, "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 html {
@@ -19,6 +22,61 @@ body {
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Brand form controls: checkboxes and radios in deep emerald. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--color-primary);
+}
+
+/* Money and dates line up (Brand Book: financial typography). */
+.tabular,
+[data-money] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Gather pattern (Brand Book graphic language). Replaces gradients. */
+.k-pattern-emerald {
+  background-color: var(--color-primary);
+  background-image: url("/brand/pattern/gather-emerald.svg");
+  background-size: 120px 120px;
+}
+.k-pattern-cream {
+  background-color: #faf7f2;
+  background-image: url("/brand/pattern/gather-cream.svg");
+  background-size: 120px 120px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .k-pattern-emerald {
+    background-color: #0b1a15;
+    background-image: url("/brand/pattern/gather-night.svg");
+  }
+  :root:not([data-theme="light"]) .k-pattern-cream {
+    background-color: #12241d;
+    background-image: url("/brand/pattern/gather-night.svg");
+  }
+}
+:root[data-theme="dark"] .k-pattern-emerald,
+:root[data-theme="dark"] .k-pattern-cream {
+  background-color: #0b1a15;
+  background-image: url("/brand/pattern/gather-night.svg");
+}
+
+/* Skeleton shimmer: slow, and still when the user asks for less motion. */
+@keyframes k-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.k-skeleton {
+  background: linear-gradient(90deg, var(--color-surface-sunken) 0%, var(--color-surface-hover) 50%, var(--color-surface-sunken) 100%);
+  background-size: 200% 100%;
+  animation: k-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-skeleton { animation: none; }
+  *:not([data-spinner]) { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
 
 *:focus-visible {

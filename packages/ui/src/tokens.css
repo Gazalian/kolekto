@@ -1,101 +1,226 @@
 /**
- * tokens.css — the Kolekto design system's color, spacing and radius tokens.
+ * tokens.css — the Kolekto design system's colour, shape, depth and motion tokens.
  *
- * Restrained financial-software palette (section 15): a deep green for trust
- * and primary action, amber reserved for warnings/pending states, red for
- * destructive/error only. No gradients, no glassmorphism. Light and dark are
- * both first-class — this is a dashboard people leave open all day.
+ * Source of truth: the Kolekto Brand Book (claude.ai canvas) and
+ * docs/brand/brand-guide.md section 3. Palette approved 2026-11-27.
+ *
+ *   Deep emerald #047857   primary: buttons, links, active states, brand marks
+ *   Evergreen    #0F4C3A   primary dark: headers, pressed, small brand text
+ *   Harvest gold #E5A230   accent: progress fill, goal reached. FILL ONLY, never text
+ *   Shea cream   #FAF7F2   page background (cards are white on top of it)
+ *   Deep ink     #1A2420   body text
+ *
+ * Rules: gold is never text (use --color-accent-text); status is never shown
+ * by colour alone (emerald and the warning orange share a luminance, 1.01:1),
+ * so every badge carries an icon and a word; warnings are burnt orange, never
+ * gold. No gradients, no glassmorphism, no glow. Light and dark are both
+ * first-class. Every text pair below was measured (WCAG 2.1) and passes AA.
  */
 
 :root {
-  --color-bg: #f7f8f6;
-  --color-surface: #ffffff;
-  --color-surface-raised: #ffffff;
-  --color-border: #e2e5e0;
-  --color-border-strong: #c9cfc4;
+  /* Surfaces */
+  --color-bg: #faf7f2;               /* shea cream */
+  --color-surface: #ffffff;          /* cards on cream */
+  --color-surface-raised: #ffffff;   /* dialogs, menus (with shadow) */
+  --color-surface-hover: #f4f0e8;    /* row and option-card hover */
+  --color-surface-sunken: #f1eee8;   /* stat tiles, code, neutral badge, progress track */
+  --color-border: #e7e1d6;           /* decorative lines */
+  --color-border-strong: #8a938d;    /* inputs, checkboxes: 3.16:1 on white */
 
-  --color-text: #14231b;
-  --color-text-muted: #52604f;
-  --color-text-faint: #7c8a78;
+  /* Text */
+  --color-text: #1a2420;             /* 14.92:1 on cream */
+  --color-text-muted: #5c6761;       /* 5.51:1 on cream */
+  --color-text-faint: #67716b;       /* 4.73:1 on cream */
 
-  --color-primary: #14532d;
-  --color-primary-strong: #0d3b20;
-  --color-primary-fg: #f3f8f4;
+  /* Brand */
+  --color-primary: #047857;          /* white on it 5.48:1 */
+  --color-primary-strong: #0f4c3a;   /* white on it 9.93:1 */
+  --color-primary-fg: #ffffff;
+  --color-accent: #e5a230;           /* fill only; ink on it 7.24:1 */
+  --color-accent-fg: #1a2420;
+  --color-accent-bg: #fbefd5;        /* honey */
+  --color-accent-text: #8a570f;      /* the only gold text: 5.33:1 on honey */
+  --color-accent-line: #9a6212;      /* outline that lets gold read on light tracks */
 
-  --color-accent: #b45309;
-  --color-accent-fg: #fffaf0;
+  /* Status (text pairs measured on white and on their tint) */
+  --color-success: #047857;
+  --color-success-bg: #dcf2e8;       /* emerald mist */
+  --color-success-text: #0f4c3a;     /* 8.47:1 on mist */
+  --color-warning: #b54708;          /* burnt orange: 5.43:1 on white */
+  --color-warning-bg: #fdebd8;
+  --color-warning-text: #8a3606;     /* 6.91:1 on its tint */
+  --color-danger: #b42318;           /* 6.57:1 on white */
+  --color-danger-bg: #fde8e6;        /* danger on it 5.59:1 */
+  --color-danger-text: #b42318;
+  --color-info: #1f5f8b;             /* being checked: 6.84:1 on white */
+  --color-info-bg: #e4eef6;
+  --color-info-text: #1f5f8b;        /* 5.82:1 on its tint */
 
-  --color-success: #166534;
-  --color-success-bg: #eef7f0;
-  --color-warning: #92400e;
-  --color-warning-bg: #fef6e8;
-  --color-danger: #b91c1c;
-  --color-danger-bg: #fdecec;
-  --color-info: #1d4ed8;
-  --color-info-bg: #eef2fd;
+  /* Shape (Brand Book: no sharp corners anywhere) */
+  --radius-sm: 8px;                  /* inputs, chips, table cells, badges */
+  --radius-md: 12px;                 /* inner panels, stat tiles */
+  --radius-lg: 16px;                 /* cards, list groups */
+  --radius-xl: 28px;                 /* dialogs, sheets, hero panels */
+  --radius-pill: 9999px;             /* buttons, status badges, filter chips, avatars */
+  --radius-card: var(--radius-lg);
+  --radius-chip: var(--radius-pill);
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  /* Elevation: tinted with evergreen, never pure black. Prefer tone over shadow. */
+  --shadow-sm: 0 1px 2px rgb(26 36 32 / 0.06), 0 0 0 1px rgb(26 36 32 / 0.05);
+  --shadow-md: 0 8px 24px rgb(15 76 58 / 0.10);
+  --shadow-lg: 0 24px 64px rgb(15 76 58 / 0.18);
 
-  --shadow-sm: 0 1px 2px rgb(20 35 27 / 0.06);
-  --shadow-md: 0 4px 12px rgb(20 35 27 / 0.08);
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
+
+  /* Logo */
+  --k-mark-tile: #047857;
+  --k-wordmark: #0f4c3a;           /* evergreen */
+
+  /* Illustration palette (packages/ui Illustration component) */
+  --illo-emerald: #047857;
+  --illo-evergreen: #0f4c3a;
+  --illo-gold: #e5a230;
+  --illo-golddark: #9a6212;
+  --illo-cream: #faf7f2;
+  --illo-ink: #1a2420;
+  --illo-mist: #dcf2e8;
+  --illo-honey: #fbefd5;
+  --illo-stone: #5c6761;
+  --illo-stonelight: #c9cfc9;
+  --illo-white: #ffffff;
+  --illo-warmline: #e7e1d6;
+  --illo-warning: #b54708;
+  --illo-warningbg: #fdebd8;
+  --illo-info: #1f5f8b;
+  --illo-infobg: #e4eef6;
+  --illo-danger: #b42318;
+  --illo-dangerbg: #fde8e6;
 }
 
+/* Dark mode is written twice on purpose: once for the OS preference, once for
+   an explicit [data-theme="dark"]. Keep the two blocks identical. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #0f1512;
-    --color-surface: #161d19;
-    --color-surface-raised: #1c2521;
-    --color-border: #2a342e;
-    --color-border-strong: #3a463e;
-
-    --color-text: #eef2ec;
-    --color-text-muted: #a9b6a4;
-    --color-text-faint: #7c8a78;
-
-    --color-primary: #4ade80;
-    --color-primary-strong: #86efac;
-    --color-primary-fg: #0d1f14;
-
-    --color-accent: #fbbf24;
-    --color-accent-fg: #1f1502;
-
-    --color-success: #4ade80;
-    --color-success-bg: #10281a;
-    --color-warning: #fbbf24;
-    --color-warning-bg: #2b1f06;
+    --color-bg: #0b1a15;             /* night forest */
+    --color-surface: #12241d;
+    --color-surface-raised: #183028;
+    --color-surface-hover: #1b342b;
+    --color-surface-sunken: #1b2c25;
+    --color-border: #24392f;
+    --color-border-strong: #5a7664;
+    --color-text: #f3efe7;
+    --color-text-muted: #9aa6a0;
+    --color-text-faint: #84918a;
+    --color-primary: #34d399;        /* emerald light */
+    --color-primary-strong: #6ee7b7;
+    --color-primary-fg: #0b1a15;
+    --color-accent: #f0b65a;
+    --color-accent-fg: #0b1a15;
+    --color-accent-bg: #2e2210;
+    --color-accent-text: #f0b65a;
+    --color-accent-line: #f0b65a;
+    --color-success: #34d399;
+    --color-success-bg: #0f2e22;
+    --color-success-text: #34d399;
+    --color-warning: #f59e5b;
+    --color-warning-bg: #33200f;
+    --color-warning-text: #f59e5b;
     --color-danger: #f87171;
-    --color-danger-bg: #2c1414;
-    --color-info: #60a5fa;
-    --color-info-bg: #121e33;
-
+    --color-danger-bg: #361615;
+    --color-danger-text: #f87171;
+    --color-info: #7db7e8;
+    --color-info-bg: #12263a;
+    --color-info-text: #7db7e8;
+    --shadow-sm: 0 0 0 1px rgb(0 0 0 / 0.25);
+    --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+    --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.45);
     --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
+    --k-wordmark: #f3efe7;
+    --illo-emerald: #34d399;
+    --illo-evergreen: #6ee7b7;
+    --illo-gold: #f0b65a;
+    --illo-golddark: #f0b65a;
+    --illo-cream: #12241d;
+    --illo-ink: #f3efe7;
+    --illo-mist: #0f2e22;
+    --illo-honey: #2e2210;
+    --illo-stone: #9aa6a0;
+    --illo-stonelight: #3e5a4d;
+    --illo-white: #183028;
+    --illo-warmline: #2c463a;
+    --illo-warning: #f59e5b;
+    --illo-warningbg: #33200f;
+    --illo-info: #7db7e8;
+    --illo-infobg: #12263a;
+    --illo-danger: #f87171;
+    --illo-dangerbg: #361615;
   }
 }
 
 :root[data-theme="dark"] {
-  --color-bg: #0f1512;
-  --color-surface: #161d19;
-  --color-surface-raised: #1c2521;
-  --color-border: #2a342e;
-  --color-border-strong: #3a463e;
-  --color-text: #eef2ec;
-  --color-text-muted: #a9b6a4;
-  --color-text-faint: #7c8a78;
-  --color-primary: #4ade80;
-  --color-primary-strong: #86efac;
-  --color-primary-fg: #0d1f14;
-  --color-accent: #fbbf24;
-  --color-accent-fg: #1f1502;
-  --color-success: #4ade80;
-  --color-success-bg: #10281a;
-  --color-warning: #fbbf24;
-  --color-warning-bg: #2b1f06;
+  --color-bg: #0b1a15;
+  --color-surface: #12241d;
+  --color-surface-raised: #183028;
+  --color-surface-hover: #1b342b;
+  --color-surface-sunken: #1b2c25;
+  --color-border: #24392f;
+  --color-border-strong: #5a7664;
+  --color-text: #f3efe7;
+  --color-text-muted: #9aa6a0;
+  --color-text-faint: #84918a;
+  --color-primary: #34d399;
+  --color-primary-strong: #6ee7b7;
+  --color-primary-fg: #0b1a15;
+  --color-accent: #f0b65a;
+  --color-accent-fg: #0b1a15;
+  --color-accent-bg: #2e2210;
+  --color-accent-text: #f0b65a;
+  --color-accent-line: #f0b65a;
+  --color-success: #34d399;
+  --color-success-bg: #0f2e22;
+  --color-success-text: #34d399;
+  --color-warning: #f59e5b;
+  --color-warning-bg: #33200f;
+  --color-warning-text: #f59e5b;
   --color-danger: #f87171;
-  --color-danger-bg: #2c1414;
-  --color-info: #60a5fa;
-  --color-info-bg: #121e33;
+  --color-danger-bg: #361615;
+  --color-danger-text: #f87171;
+  --color-info: #7db7e8;
+  --color-info-bg: #12263a;
+  --color-info-text: #7db7e8;
+  --shadow-sm: 0 0 0 1px rgb(0 0 0 / 0.25);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.45);
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
+  --k-wordmark: #f3efe7;
+  --illo-emerald: #34d399;
+  --illo-evergreen: #6ee7b7;
+  --illo-gold: #f0b65a;
+  --illo-golddark: #f0b65a;
+  --illo-cream: #12241d;
+  --illo-ink: #f3efe7;
+  --illo-mist: #0f2e22;
+  --illo-honey: #2e2210;
+  --illo-stone: #9aa6a0;
+  --illo-stonelight: #3e5a4d;
+  --illo-white: #183028;
+  --illo-warmline: #2c463a;
+  --illo-warning: #f59e5b;
+  --illo-warningbg: #33200f;
+  --illo-info: #7db7e8;
+  --illo-infobg: #12263a;
+  --illo-danger: #f87171;
+  --illo-dangerbg: #361615;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
 }
