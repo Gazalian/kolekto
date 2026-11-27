@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, EmptyState, ErrorState, Skeleton } from "@kolekto/ui";
+import { Button, EmptyState, ErrorState, Illustration, Skeleton } from "@kolekto/ui";
 import { Bell, Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NotificationItem, type NotificationRow } from "../../components/NotificationItem.tsx";
@@ -152,7 +152,7 @@ export function NotificationsPageClient() {
         />
       ) : !hasAny ? (
         <EmptyState
-          icon={<Bell className="h-6 w-6" aria-hidden="true" />}
+          illustration={<Illustration name="empty-notifications" width={200} />}
           title="No notifications yet"
           description="Updates from your communities will appear here."
         />

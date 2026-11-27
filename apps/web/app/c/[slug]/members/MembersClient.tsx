@@ -13,6 +13,7 @@ import {
   Button,
   Dialog,
   EmptyState,
+  Illustration,
   SelectField,
   Table,
   Tbody,
@@ -206,6 +207,7 @@ export function MembersClient({
 
       {filtered.length === 0 ? (
         <EmptyState
+          illustration={roster.length === 0 ? <Illustration name="empty-members" width={200} /> : undefined}
           title={showArchived ? "No archived members" : roster.length === 0 ? "No members yet" : "No matches"}
           description={
             roster.length === 0

@@ -107,6 +107,11 @@ export interface RenderedEmail {
 }
 
 export function renderTemplate(ctx: EventContext): RenderedEmail | null {
+  const rendered = renderTemplateBody(ctx);
+  return rendered ? { ...rendered, html: rendered.html.replace(HEADER_SLOT, brandHeader(ctx.appBaseUrl)) } : null;
+}
+
+function renderTemplateBody(ctx: EventContext): RenderedEmail | null {
   if (!hasTemplate(ctx.eventType)) return null;
   switch (ctx.eventType) {
     case "member.create":
@@ -185,14 +190,14 @@ function renderMembershipConfirmation(
   const eCommunity = escapeHtml(communityName);
   const eCode = memberCode ? escapeHtml(memberCode) : "";
   const codeBlock = eCode
-    ? `<p style="margin:16px 0;padding:12px 16px;background-color:#f5f5f5;border-radius:4px;font-family:monospace;font-size:16px;">Your community member ID: <strong>${eCode}</strong></p>`
+    ? `<p style="margin:16px 0;padding:12px 16px;background-color:#F1EEE8;border-radius:8px;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;color:#0F4C3A;font-size:16px;">Your community member ID: <strong>${eCode}</strong></p>`
     : "";
 
   const html = emailLayout(
     subject,
     `<p style="margin:0 0 16px;">You have been ${escapeHtml(verb)} <strong>${eCommunity}</strong>.</p>` +
     codeBlock +
-    `<p style="margin:16px 0 0;font-size:13px;color:#666;">If this message was not intended for you, please contact the community directly.</p>`,
+    `<p style="margin:16px 0 0;font-size:13px;color:#5C6761;">If this message was not intended for you, please contact the community directly.</p>`,
   );
 
   return { subject, text: textLines.join("\n"), html };
@@ -394,13 +399,13 @@ function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
 
   const eLink = escapeHtml(link);
   const detailRows = details
-    .map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#666;">${escapeHtml(k)}</td><td style="padding:4px 0;"><strong>${escapeHtml(v)}</strong></td></tr>`)
+    .map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#5C6761;">${escapeHtml(k)}</td><td style="padding:4px 0;"><strong>${escapeHtml(v)}</strong></td></tr>`)
     .join("");
   // The custom message is HTML-escaped and `white-space:pre-line` preserves
   // the organiser's line breaks without any HTML in the stored text being
   // rendered.
   const customHtml = customMessage
-    ? `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #ddd;background-color:#fafafa;white-space:pre-line;font-size:14px;color:#333;"><strong style="display:block;margin:0 0 8px;font-size:12px;color:#666;">Message from ${escapeHtml(community)}</strong>${escapeHtml(customMessage)}</blockquote>`
+    ? `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #047857;background-color:#FAF7F2;white-space:pre-line;font-size:14px;color:#1A2420;"><strong style="display:block;margin:0 0 8px;font-size:12px;color:#5C6761;">Message from ${escapeHtml(community)}</strong>${escapeHtml(customMessage)}</blockquote>`
     : "";
   const html = emailLayout(
     subject,
@@ -408,10 +413,10 @@ function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
       customHtml +
       (description ? `<p style="margin:0 0 16px;white-space:pre-line;">${escapeHtml(description)}</p>` : "") +
       (detailRows ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;">${detailRows}</table>` : "") +
-      `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#111;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">${escapeHtml(cta)}</a></p>` +
-      `<p style="margin:0 0 16px;font-size:13px;color:#666;">Or open this link: <a href="${eLink}" style="color:#333;">${eLink}</a><br>No Kolekto account is needed to open this link.</p>` +
-      (note ? `<p style="margin:0 0 16px;font-size:13px;color:#666;">${escapeHtml(note)}</p>` : "") +
-      `<p style="margin:16px 0 0;font-size:12px;color:#999;">${footer.map(escapeHtml).join("<br>")}</p>`,
+      `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">${escapeHtml(cta)}</a></p>` +
+      `<p style="margin:0 0 16px;font-size:13px;color:#5C6761;">Or open this link: <a href="${eLink}" style="color:#047857;">${eLink}</a><br>No Kolekto account is needed to open this link.</p>` +
+      (note ? `<p style="margin:0 0 16px;font-size:13px;color:#5C6761;">${escapeHtml(note)}</p>` : "") +
+      `<p style="margin:16px 0 0;font-size:12px;color:#5C6761;">${footer.map(escapeHtml).join("<br>")}</p>`,
   );
 
   // A header value: never let a name carry a line break into the Subject.
@@ -541,7 +546,7 @@ function renderPaymentEmail(ctx: EventContext): RenderedEmail {
   textLines.push("", "— Kolekto", "", "This is an automated message. Please do not reply.");
 
   const detailRows = details
-    .map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#666;">${escapeHtml(k)}</td><td style="padding:4px 0;text-align:right;"><strong>${escapeHtml(v)}</strong></td></tr>`)
+    .map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#5C6761;">${escapeHtml(k)}</td><td style="padding:4px 0;text-align:right;"><strong>${escapeHtml(v)}</strong></td></tr>`)
     .join("");
   const eLink = link ? escapeHtml(link.url) : "";
   const html = emailLayout(
@@ -551,8 +556,8 @@ function renderPaymentEmail(ctx: EventContext): RenderedEmail {
       (detailRows ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;width:100%;max-width:420px;">${detailRows}</table>` : "") +
       after.map((line) => `<p style="margin:0 0 12px;">${escapeHtml(line)}</p>`).join("") +
       (link
-        ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#111;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">${escapeHtml(link.label)}</a></p>` +
-          `<p style="margin:0 0 16px;font-size:13px;color:#666;">Or open this link: <a href="${eLink}" style="color:#333;">${eLink}</a></p>`
+        ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">${escapeHtml(link.label)}</a></p>` +
+          `<p style="margin:0 0 16px;font-size:13px;color:#5C6761;">Or open this link: <a href="${eLink}" style="color:#047857;">${eLink}</a></p>`
         : ""),
   );
 
@@ -560,6 +565,30 @@ function renderPaymentEmail(ctx: EventContext): RenderedEmail {
 }
 
 // ── Shared layout ───────────────────────────────────────────────────────────
+
+/** Placeholder the layout leaves for the brand header; renderTemplate fills it (it knows APP_BASE_URL). */
+const HEADER_SLOT = "<!--kolekto-header-->";
+
+/**
+ * Brand header: the hosted logo PNG (many mail apps drop SVG), shown at 240 px
+ * wide from a 2x file. Without a usable APP_BASE_URL, the word Kolekto set in
+ * evergreen, so a message never shows a broken image.
+ */
+export function brandHeader(appBaseUrl: string | undefined): string {
+  let origin: string | null = null;
+  if (appBaseUrl) {
+    try {
+      const u = new URL(appBaseUrl);
+      if ((u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password) origin = u.origin;
+    } catch {
+      origin = null;
+    }
+  }
+  const inner = origin
+    ? `<img src="${escapeHtml(origin)}/brand/email/kolekto-email-header.png" width="240" height="56" alt="Kolekto" style="display:block;border:0;width:240px;height:56px;">`
+    : '<span style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#0F4C3A;">Kolekto</span>';
+  return `<tr><td align="center" style="padding:20px 24px;background-color:#ffffff;border-bottom:2px solid #047857;">${inner}</td></tr>`;
+}
 
 function emailLayout(title: string, body: string): string {
   const eTitle = escapeHtml(title);
@@ -569,16 +598,19 @@ function emailLayout(title: string, body: string): string {
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+    '<meta name="color-scheme" content="light">',
     `<title>${eTitle}</title>`,
     "</head>",
-    '<body style="margin:0;padding:0;background-color:#f9f9f9;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#333;">',
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f9f9;">',
+    // Brand (Kolekto Brand Book): shea cream ground, white card, deep ink text, Manrope where installed.
+    '<body style="margin:0;padding:0;background-color:#FAF7F2;font-family:Manrope,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1A2420;">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FAF7F2;">',
     "<tr><td align=\"center\" style=\"padding:32px 16px;\">",
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#ffffff;border-radius:8px;overflow:hidden;">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#ffffff;border:1px solid #E7E1D6;border-radius:16px;overflow:hidden;">',
+    HEADER_SLOT,
     '<tr><td style="padding:32px 24px;">',
     body,
     "</td></tr>",
-    '<tr><td style="padding:16px 24px;font-size:12px;color:#999;border-top:1px solid #eee;">',
+    '<tr><td style="padding:16px 24px;font-size:12px;color:#5C6761;border-top:1px solid #E7E1D6;">',
     "This is an automated message from Kolekto. Please do not reply.",
     "</td></tr>",
     "</table>",

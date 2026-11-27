@@ -113,8 +113,8 @@ export function withdrawBlockText(block: WithdrawBlock): string {
       return `A withdrawal of ${nairaText(block.amountKobo)} from this collection is already in progress. You can request another once it is finished.`;
     case "settling":
       return block.awaitingProvider
-        ? "Your payments have been received successfully. The T+1 period has passed, but these payments are waiting for a Kolekto check before they can be paid out. They become available as soon as the check is done."
-        : `Your payments have been received successfully. Some funds are still within the T+1 eligibility period and will become available automatically${
+        ? "Your payments have been received. They have settled, but they are waiting for a Kolekto check before they can be paid out. They become available as soon as the check is done."
+        : `Your payments have been received successfully. Some money is still settling (usually the next working day) and will become available automatically${
             block.nextReleaseAt ? ` (next from ${watText(block.nextReleaseAt)})` : ""
           }.`;
     case "nothing_received":
@@ -274,7 +274,7 @@ export function WithdrawDialog({
               inputMode="decimal"
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
-              hint={amountProblem ?? "Up to your available balance. Pending money becomes available automatically after T+1."}
+              hint={amountProblem ?? "Up to your available balance. Pending money becomes available automatically once it settles, usually the next working day."}
             />
             <button
               type="button"

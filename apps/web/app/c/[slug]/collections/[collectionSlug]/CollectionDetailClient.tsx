@@ -480,8 +480,8 @@ export function CollectionDetailClient({
             aria-current={tab === option.key ? "page" : undefined}
             className={
               tab === option.key
-                ? "-mb-px shrink-0 whitespace-nowrap border-b-2 border-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-text)]"
-                : "-mb-px shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                ? "-mb-px inline-flex h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-[var(--color-primary)] px-3 text-sm font-semibold text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                : "-mb-px inline-flex h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
             }
           >
             {option.label}
@@ -504,9 +504,9 @@ export function CollectionDetailClient({
                 !money || !overview.pendingKobo || overview.pendingKobo === "0"
                   ? null
                   : money.settlement.scheduledKobo === "0" && money.settlement.awaitingProviderKobo !== "0"
-                    ? "Successfully received. T+1 has passed; waiting for a Kolekto check of the payment before it can be withdrawn"
+                    ? "Received and settled. Waiting for a Kolekto check before it can be withdrawn"
                     : money.settlement.nextReleaseAt
-                      ? `Successfully received. Becomes available automatically after T+1 — next from ${watText(money.settlement.nextReleaseAt)}`
+                      ? `Received. Becomes available automatically once settled — next from ${watText(money.settlement.nextReleaseAt)}`
                       : null
               }
               withdrawAction={
@@ -731,8 +731,8 @@ export function CollectionDetailClient({
                   onClick={() => setPeopleView(option.key)}
                   className={
                     peopleView === option.key
-                      ? "rounded-full border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-fg)]"
-                      : "rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                      ? "rounded-[var(--radius-pill)] border border-[var(--color-primary)] bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-primary-fg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                      : "rounded-[var(--radius-pill)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
                   }
                 >
                   {option.label}
@@ -851,7 +851,7 @@ export function CollectionDetailClient({
               <div className="flex flex-col gap-3 border-t border-[var(--color-border)] p-4">
                 <p className="text-xs text-[var(--color-text-muted)]">
                   Every movement between your balances, newest first. A successful payment lands in the pending balance
-                  and Kolekto moves it to the available balance automatically after T+1.
+                  and Kolekto moves it to the available balance automatically once it settles.
                   {money && (money.reconciliationFailures.length === 0
                     ? " ✓ Every figure traces to the ledger."
                     : ` Kolekto is checking this collection's figures (${money.reconciliationFailures.join(", ")}).`)}

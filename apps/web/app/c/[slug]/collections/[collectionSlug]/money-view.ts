@@ -266,9 +266,9 @@ export function withdrawalCodePhase(
 export function eligibilityText(eligibility: string | null, at: string | null, format: (iso: string) => string): string | null {
   switch (eligibility) {
     case "scheduled":
-      return at ? `Available to withdraw from ${format(at)}` : "Available to withdraw after T+1";
+      return at ? `Available to withdraw from ${format(at)}` : "Available to withdraw once it settles";
     case "awaiting_provider":
-      return "Past T+1 — waiting for a Kolekto check before it becomes available";
+      return "Settled — waiting for a Kolekto check before it becomes available";
     case "held":
       return "Held while Kolekto checks the amount with the payment provider";
     case "released":

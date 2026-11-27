@@ -83,11 +83,11 @@ export function VerificationCard({
   return (
     <div
       className={`${panel} flex flex-col gap-3 border-l-4 px-4 py-4 lg:flex-row lg:items-center lg:justify-between ${
-        c.tone === "danger" ? "border-l-[var(--color-danger)]" : c.tone === "info" ? "border-l-[var(--color-info)]" : "border-l-[var(--color-accent)]"
+        c.tone === "danger" ? "border-l-[var(--color-danger)]" : c.tone === "info" ? "border-l-[var(--color-info)]" : "border-l-[var(--color-warning)]"
       }`}
     >
       <div className="flex items-start gap-3">
-        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" aria-hidden="true" />
         <div>
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--color-text)]">
             {c.title} <Badge tone={c.tone}>{c.badge}</Badge>
@@ -249,7 +249,7 @@ export function MoneyPanel({ overview: o }: { overview: CommunityOverview }) {
               icon={<Hourglass className={iconCls} aria-hidden="true" />}
               label="Settling"
               value={naira(o.pendingKobo)}
-              note="Paid, available after T+1"
+              note="Received, available once settled"
             />
             <MoneyFigure
               icon={<Clock className={iconCls} aria-hidden="true" />}

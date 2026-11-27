@@ -223,7 +223,7 @@ export async function expectPaymentReview(
 
   // Nothing has been charged: the next step is the contributor's own Pay.
   await expect(page.getByRole("button", { name: `Pay ${total}`, exact: true })).toBeEnabled();
-  await expect(page.getByText("Payment Successful")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Received", exact: true })).toHaveCount(0);
 
   return { contribution: expected.contribution, processingFee, kolektoFee, total };
 }

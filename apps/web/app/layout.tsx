@@ -26,8 +26,20 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500"],
 });
 
+function siteUrl(): URL | undefined {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.APP_BASE_URL;
+  if (!raw) return undefined;
+  try {
+    return new URL(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 export const metadata: Metadata = {
-  metadataBase: process.env.NEXT_PUBLIC_SITE_URL ? new URL(process.env.NEXT_PUBLIC_SITE_URL) : undefined,
+  // Absolute URLs for the social card (WhatsApp needs them). APP_BASE_URL is the
+  // origin the worker already uses for links in messages.
+  metadataBase: siteUrl(),
   title: {
     default: "Kolekto",
     template: "%s · Kolekto",

@@ -176,8 +176,8 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
                 }}
                 className={
                   filter === f
-                    ? "rounded-full bg-[var(--color-text)] px-3 py-1 text-xs font-medium text-[var(--color-surface)]"
-                    : "rounded-full border border-[var(--color-border)] px-3 py-1 text-xs text-[var(--color-text-muted)]"
+                    ? "rounded-[var(--radius-pill)] border border-[var(--color-primary)] bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-primary-fg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                    : "rounded-[var(--radius-pill)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
                 }
               >
                 {{ unpaid: "Not paid", reminded: "Reminded", paid: "Paid", all: "Everyone" }[f]}

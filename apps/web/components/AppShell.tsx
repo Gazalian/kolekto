@@ -1,14 +1,14 @@
 "use client";
 
 import type { Community, OfficerRole } from "@kolekto/db";
-import { cn } from "@kolekto/ui";
+import { cn, KolektoMark } from "@kolekto/ui";
 import { Activity, Gift, LayoutGrid, LogOut, Menu, Settings, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { NotificationBell } from "./NotificationBell.tsx";
 import { NotificationProvider } from "./NotificationProvider.tsx";
-import { Avatar } from "./Avatar.tsx";
+import { Avatar, CommunityAvatar } from "./Avatar.tsx";
 
 interface NavItem {
   href: string;
@@ -59,11 +59,14 @@ export function AppShell({
             key={item.href}
             href={item.href}
             onClick={() => setMobileOpen(false)}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2.5 rounded-[var(--radius-md)] px-3 py-2 text-sm font-medium transition-colors",
+              // Brand guide 5.6: active = emerald mist tint, evergreen text and a 3 px left bar.
+              "relative flex items-center gap-2.5 rounded-[var(--radius-md)] px-3 py-2 text-sm font-semibold transition-colors",
+              "focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]",
               active
-                ? "bg-[var(--color-primary)] text-[var(--color-primary-fg)]"
-                : "text-[var(--color-text-muted)] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)]",
+                ? "bg-[var(--color-success-bg)] text-[var(--color-success-text)] before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-[var(--color-primary)]"
+                : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]",
             )}
           >
             <Icon className="h-4 w-4" aria-hidden="true" />
@@ -90,14 +93,17 @@ export function AppShell({
       {/* Mobile top bar + slide-out */}
       <div className="flex flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:hidden">
-          <span className="font-semibold text-[var(--color-text)]">{community.is_personal ? "My Workspace" : community.name}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <KolektoMark size={24} title="Kolekto" />
+            <span className="truncate font-semibold text-[var(--color-text)]">{community.is_personal ? "My Workspace" : community.name}</span>
+          </span>
           <div className="flex items-center gap-1">
             <NotificationBell />
             <button
               type="button"
               aria-label={mobileOpen ? "Close menu" : "Open menu"}
               onClick={() => setMobileOpen((v) => !v)}
-              className="rounded-[var(--radius-sm)] p-2 text-[var(--color-text)] hover:bg-[var(--color-bg)]"
+              className="rounded-[var(--radius-pill)] p-2 text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
             >
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
@@ -123,10 +129,15 @@ function SidebarHeader({ community, role }: { community: Community; role: Office
       <Link href="/communities" className="text-xs font-medium text-[var(--color-text-muted)] hover:underline">
         ← All communities
       </Link>
-      <p className="mt-2 truncate font-semibold text-[var(--color-text)]" title={community.is_personal ? "My Workspace" : community.name}>
-        {community.is_personal ? "My Workspace" : community.name}
-      </p>
-      <p className="text-xs capitalize text-[var(--color-text-faint)]">{role}</p>
+      <div className="mt-3 flex items-center gap-3">
+        <CommunityAvatar name={community.is_personal ? "My Workspace" : community.name} />
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-[var(--color-text)]" title={community.is_personal ? "My Workspace" : community.name}>
+            {community.is_personal ? "My Workspace" : community.name}
+          </p>
+          <p className="text-xs capitalize text-[var(--color-text-muted)]">{role}</p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -136,7 +147,7 @@ function UserFooter({ userName, avatarUrl }: { userName: string; avatarUrl: stri
     <form action="/logout" method="post" className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] p-3">
       <Link
         href="/account"
-        className="flex min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-1 py-1 hover:bg-[var(--color-bg)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+        className="flex min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-1 py-1 hover:bg-[var(--color-surface-hover)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
         title="Your profile"
       >
         <Avatar name={userName} url={avatarUrl} className="h-7 w-7 text-[10px]" />
@@ -147,7 +158,7 @@ function UserFooter({ userName, avatarUrl }: { userName: string; avatarUrl: stri
       </Link>
       <button
         type="submit"
-        className="flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)]"
+        className="flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
       >
         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
         Sign out

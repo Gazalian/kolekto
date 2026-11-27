@@ -81,7 +81,7 @@ export function FinancialOverview({
               <Figure
                 label="Pending balance"
                 value={nairaText(overview.pendingKobo ?? "0")}
-                hint={pendingNote ?? "Successfully received, becoming available for withdrawal after the T+1 period"}
+                hint={pendingNote ?? "Received. Available to withdraw once it settles, usually the next working day"}
                 className="sm:border-r"
               />
               <Figure label="Total withdrawn" value={nairaText(overview.withdrawnKobo ?? "0")} hint="Paid out to your bank" />
@@ -169,7 +169,7 @@ export function FinancialOverview({
             </dl>
             <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
               A payment counts in Total raised the moment the payment provider confirms it. Its amount after fees waits
-              in the Pending balance until the T+1 period has passed and the provider has released the funds, then Kolekto
+              in the Pending balance until it has settled and the provider has released the funds, then Kolekto
               moves it to your Available balance automatically. When the contributor pays the fees, nothing is deducted
               from the collection; each payment&apos;s fees are shown in Activity.
             </p>
@@ -205,7 +205,7 @@ function Figure({
   return (
     <div className={`relative flex flex-col gap-1 border-[var(--color-border)] p-4 ${className}`}>
       {accent && <span aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-[var(--color-primary)]" />}
-      <p className="text-xs font-medium text-[var(--color-text-muted)]">{label}</p>
+      <p className="text-xs font-semibold text-[var(--color-text-muted)]">{label}</p>
       <p
         className={`text-2xl font-semibold tracking-tight tabular-nums ${accent ? "text-[var(--color-primary-strong,var(--color-text))]" : "text-[var(--color-text)]"}`}
       >
@@ -221,10 +221,10 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
   const color =
     tone === "success" ? "text-[var(--color-success)]" : tone === "warning" ? "text-[var(--color-warning)]" : "text-[var(--color-text)]";
   return (
-    <div className="flex flex-col rounded-[var(--radius-md)] bg-[var(--color-bg)] px-3 py-2">
-      <dt className="text-xs text-[var(--color-text-muted)]">{label}</dt>
-      <dd className={`text-base font-semibold tabular-nums ${color}`}>{value}</dd>
-      {hint && <dd className="text-[11px] leading-snug text-[var(--color-text-faint)]">{hint}</dd>}
+    <div className="flex flex-col gap-0.5 rounded-[var(--radius-md)] bg-[var(--color-surface-sunken)] p-3">
+      <dt className="text-xs font-semibold text-[var(--color-text-muted)]">{label}</dt>
+      <dd className={`text-lg font-semibold tabular-nums ${color}`}>{value}</dd>
+      {hint && <dd className="text-xs leading-snug text-[var(--color-text-muted)]">{hint}</dd>}
     </div>
   );
 }

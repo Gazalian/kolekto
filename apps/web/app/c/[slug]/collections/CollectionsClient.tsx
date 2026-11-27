@@ -1,7 +1,7 @@
 "use client";
 
 import type { Collection } from "@kolekto/db";
-import { Badge, EmptyState, TextField } from "@kolekto/ui";
+import { Badge, EmptyState, Illustration, TextField } from "@kolekto/ui";
 import { Gift, Plus } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -116,6 +116,7 @@ export function CollectionsClient({
       {visible.length === 0 ? (
         <EmptyState
           icon={<Gift className="h-8 w-8" aria-hidden="true" />}
+          illustration={collections.length === 0 ? <Illustration name="empty-collections" width={200} /> : undefined}
           title={collections.length === 0 ? "No collections yet" : "Nothing here"}
           description={
             collections.length === 0

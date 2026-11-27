@@ -72,7 +72,7 @@ function messageFor(error: unknown, fallback: string): string {
     case "FORBIDDEN":
       return "You do not have permission to do that on this collection.";
     case "INSUFFICIENT_AVAILABLE_BALANCE":
-      return "That is more than your available balance. Payments still in the pending balance become available automatically after the T+1 period.";
+      return "That is more than your available balance. Payments still in the pending balance become available automatically once they settle, usually the next working day.";
     case "BANK_ACCOUNT_NOT_FOUND":
       return "Choose one of your saved bank accounts.";
     case "BANK_ACCOUNT_NOT_VERIFIED":

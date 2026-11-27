@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  brandHeader,
   canSend,
   collectionUrl,
   describeChanges,
@@ -538,7 +539,10 @@ describe("collection announcement templates", () => {
       community_name: "A & B",
     }))!;
     assert.ok(!r.html.includes("<script>"));
-    assert.ok(!r.html.includes("<img"));
+    // The only image is the brand header from the app's own origin; the injected one is escaped.
+    assert.ok(!r.html.includes("<img src=x"));
+    assert.equal(r.html.split("<img").length - 1, 1, "exactly one image: the brand header");
+    assert.ok(/<img src="https?:\/\/[^"]+\/brand\/email\/kolekto-email-header\.png"/.test(r.html));
     assert.ok(r.html.includes("A &amp; B"));
     assert.ok(!/[\r\n]/.test(r.subject), "subject is a single line");
   });
@@ -562,5 +566,22 @@ describe("collection announcement templates", () => {
   it("formats deadlines in Africa/Lagos", () => {
     assert.equal(formatDeadline("2026-12-31T23:30:00.000Z"), "1 January 2027");
     assert.equal(formatDeadline("not a date"), "");
+  });
+});
+
+describe("brand header", () => {
+  it("shows the hosted logo PNG from the app origin, never with credentials", () => {
+    const h = brandHeader("https://app.example.com/some/path");
+    assert.ok(h.includes('src="https://app.example.com/brand/email/kolekto-email-header.png"'));
+    assert.ok(h.includes('alt="Kolekto"'));
+    assert.ok(!brandHeader("https://user:pw@app.example.com").includes("<img"));
+  });
+
+  it("falls back to the word Kolekto without a usable base URL, so no image ever breaks", () => {
+    for (const base of [undefined, "", "not a url", "javascript:alert(1)"]) {
+      const h = brandHeader(base);
+      assert.ok(!h.includes("<img"), String(base));
+      assert.ok(h.includes(">Kolekto<"));
+    }
   });
 });

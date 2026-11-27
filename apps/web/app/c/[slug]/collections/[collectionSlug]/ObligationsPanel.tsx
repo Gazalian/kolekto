@@ -9,6 +9,7 @@ import {
   CardBody,
   Dialog,
   EmptyState,
+  Illustration,
   SelectField,
   Table,
   Tbody,
@@ -212,6 +213,7 @@ export function ObligationsPanel({
 
       {counts.all === 0 ? (
         <EmptyState
+          illustration={<Illustration name="empty-obligations" width={200} />}
           title="No members have been added to this collection yet"
           description="Choose who is expected to contribute, and Kolekto will keep track of who still owes."
         />

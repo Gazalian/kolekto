@@ -1,5 +1,5 @@
 import type { AuditLog, Community } from "@kolekto/db";
-import { Badge, EmptyState, Table, Tbody, Td, Th, Thead, Tr } from "@kolekto/ui";
+import { Badge, EmptyState, Illustration, Table, Tbody, Td, Th, Thead, Tr } from "@kolekto/ui";
 import { notFound } from "next/navigation";
 import { formatDistanceToNow } from "../../../../lib/format.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
@@ -30,7 +30,11 @@ export default async function ActivityPage({ params }: { params: Promise<{ slug:
       <h1 className="text-xl font-semibold text-[var(--color-text)]">Activity</h1>
 
       {logs.length === 0 ? (
-        <EmptyState title="No activity yet" description="Every change to this community will be recorded here (AUD-01)." />
+        <EmptyState
+          illustration={<Illustration name="empty-activity" width={200} />}
+          title="No activity yet"
+          description="Every change to this community will be recorded here, with a name and a time."
+        />
       ) : (
         <Table data-responsive>
           <Thead>

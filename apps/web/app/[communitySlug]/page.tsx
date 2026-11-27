@@ -1,10 +1,12 @@
 import { getPublicCommunity, listPublicCommunityCollections, type PublicCommunityCollection } from "@kolekto/db";
 import { BadgeCheck, CalendarDays, Mail, MapPin, Phone, ShieldAlert } from "lucide-react";
+import { Badge, KolektoMark } from "@kolekto/ui";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { describeAmount, formatDate } from "../../lib/collection-display.ts";
 import { communityTypeLabel, initials } from "../../lib/community-display.ts";
+import { avatarTint } from "../../components/Avatar.tsx";
 
 /**
  * The public community page (D-J), at /[communitySlug] beside the existing
@@ -55,7 +57,8 @@ export default async function PublicCommunityPage({ params }: Params) {
   return (
     <div className="min-h-screen bg-[var(--color-bg)]">
       <header className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-        <div className="h-24 bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-primary-strong)] sm:h-32" aria-hidden="true" />
+        {/* Brand Gather pattern, not a gradient (Brand Book: no gradients; D5). */}
+        <div className="k-pattern-emerald h-24 sm:h-32" aria-hidden="true" />
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pb-6 sm:px-6">
           <div className="-mt-10 flex items-end gap-4 sm:-mt-12">
             {isHttpsImage(community.logo_url) ? (
@@ -70,7 +73,7 @@ export default async function PublicCommunityPage({ params }: Params) {
             ) : (
               <span
                 aria-hidden="true"
-                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[var(--radius-lg)] border-4 border-[var(--color-surface)] bg-[var(--color-primary)] text-2xl font-semibold text-[var(--color-primary-fg)] sm:h-24 sm:w-24"
+                className={`${avatarTint(community.name)} flex h-20 w-20 shrink-0 items-center justify-center rounded-[var(--radius-lg)] border-4 border-[var(--color-surface)] text-2xl font-bold sm:h-24 sm:w-24`}
               >
                 {initials(community.name)}
               </span>
@@ -89,15 +92,13 @@ export default async function PublicCommunityPage({ params }: Params) {
                 </span>
               )}
               {verified ? (
-                <span className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--color-success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-success)]">
-                  <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <Badge tone="success" icon={<BadgeCheck aria-hidden="true" />}>
                   Verified by Kolekto
-                </span>
+                </Badge>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--color-warning-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-warning)]">
-                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <Badge tone="warning" icon={<ShieldAlert aria-hidden="true" />}>
                   Not yet verified
-                </span>
+                </Badge>
               )}
             </div>
             {community.description && (
@@ -163,9 +164,10 @@ export default async function PublicCommunityPage({ params }: Params) {
       </main>
 
       <footer className="border-t border-[var(--color-border)] py-6 text-center text-xs text-[var(--color-text-muted)]">
-        Powered by{" "}
-        <Link href="/" className="font-semibold text-[var(--color-primary)] hover:underline">
-          Kolekto
+        <Link href="/" className="inline-flex items-center gap-1.5 font-medium hover:text-[var(--color-text)] hover:underline">
+          Recorded with
+          <KolektoMark size={16} title="" />
+          <span className="font-semibold text-[var(--color-primary-strong)]">Kolekto</span>
         </Link>
       </footer>
     </div>
@@ -187,7 +189,7 @@ function CollectionCard({ communitySlug, collection }: { communitySlug: string; 
           // eslint-disable-next-line @next/next/no-img-element
           <img src={collection.cover_image_url} alt="" className="h-36 w-full object-cover" />
         ) : (
-          <div className="h-2 bg-[var(--color-primary)]" aria-hidden="true" />
+          <div className="k-pattern-cream h-20" aria-hidden="true" />
         )}
         <div className="flex flex-1 flex-col gap-1.5 p-4">
           <div className="flex items-start justify-between gap-2">

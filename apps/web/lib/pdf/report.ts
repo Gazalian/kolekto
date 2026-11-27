@@ -1,9 +1,10 @@
 import "server-only";
 
+import { drawKolektoLockup, PDF_BRAND } from "./brand.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, type PDFFont, type PDFPage } from "pdf-lib";
 import {
   chooseOrientation,
   distributeWidths,
@@ -75,10 +76,11 @@ const A4_SHORT = 595.28;
 const A4_LONG = 841.89;
 const MARGIN = 40;
 
-const INK = rgb(0.07, 0.07, 0.09);
-const MUTED = rgb(0.42, 0.44, 0.5);
-const RULE = rgb(0.8, 0.82, 0.86);
-const BAND = rgb(0.96, 0.965, 0.98);
+// Brand palette (lib/pdf/brand.ts). The table header band is shea cream.
+const INK = PDF_BRAND.ink;
+const MUTED = PDF_BRAND.muted;
+const RULE = PDF_BRAND.rule;
+const BAND = PDF_BRAND.band;
 
 const TITLE_SIZE = 16;
 const SUBTITLE_SIZE = 10;
@@ -272,8 +274,10 @@ function drawHeading(
 ): number {
   let y = top;
 
-  page.drawText("KOLEKTO", { x: MARGIN, y: y - 10, size: 10, font: fonts.bold, color: MUTED });
-  y -= 30;
+  drawKolektoLockup(page, MARGIN, y, 22, fonts.bold);
+  y -= 22;
+  page.drawLine({ start: { x: MARGIN, y: y - 6 }, end: { x: MARGIN + contentWidth, y: y - 6 }, thickness: 1, color: PDF_BRAND.emerald });
+  y -= 20;
 
   page.drawText(fit(fonts.bold, TITLE_SIZE, drawable(spec.title.toUpperCase()), contentWidth), {
     x: MARGIN,

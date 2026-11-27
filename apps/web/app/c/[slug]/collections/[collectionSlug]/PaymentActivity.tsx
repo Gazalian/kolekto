@@ -281,7 +281,7 @@ function PaymentDetail({ row, onClose }: { row: ActivityRowView; onClose: () => 
               <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Withdrawal</h3>
               <p className="text-[var(--color-text)]">{eligibility}</p>
               <p className="text-xs text-[var(--color-text-muted)]">
-                This payment is successful. T+1 only decides when its money can be withdrawn; Kolekto moves it to your
+                This payment is received. Settlement only decides when its money can be withdrawn; Kolekto moves it to your
                 available balance automatically.
               </p>
             </section>
