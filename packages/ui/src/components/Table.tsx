@@ -9,14 +9,14 @@ import { cn } from "../cn.ts";
  */
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-[var(--color-border)]">
+    <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)]">
       <table className={cn("w-full border-collapse text-sm", className)} {...props} />
     </div>
   );
 }
 
 export function Thead(props: HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead className="bg-[var(--color-bg)] text-left text-xs uppercase tracking-wide text-[var(--color-text-muted)]" {...props} />;
+  return <thead className="bg-[var(--color-surface-sunken)] text-left text-xs uppercase tracking-[0.04em] text-[var(--color-text-muted)]" {...props} />;
 }
 
 export function Th({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
@@ -28,7 +28,7 @@ export function Tbody(props: HTMLAttributes<HTMLTableSectionElement>) {
 }
 
 export function Tr({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return <tr className={cn("hover:bg-[var(--color-bg)]", className)} {...props} />;
+  return <tr className={cn("hover:bg-[var(--color-surface-hover)]", className)} {...props} />;
 }
 
 export function Td({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {

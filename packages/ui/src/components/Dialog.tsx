@@ -35,17 +35,20 @@ export function Dialog({ open, onClose, title, description, children, className 
       aria-labelledby="dialog-title"
       aria-describedby={description ? "dialog-description" : undefined}
       className={cn(
-        "m-auto w-[calc(100vw-2rem)] max-w-md rounded-[var(--radius-lg)] border border-[var(--color-border)]",
-        "bg-[var(--color-surface)] p-0 text-[var(--color-text)] shadow-[var(--shadow-md)] backdrop:bg-black/40",
+        // Phones: a bottom sheet (full width, rounded top). sm and up: centred dialog.
+        "mx-0 mb-0 mt-auto w-full max-w-none rounded-t-[var(--radius-xl)] border border-[var(--color-border)]",
+        "sm:m-auto sm:w-[calc(100vw-2rem)] sm:max-w-md sm:rounded-[var(--radius-xl)]",
+        "max-h-[92dvh] overflow-y-auto bg-[var(--color-surface-raised)] p-0 text-[var(--color-text)] shadow-[var(--shadow-lg)]",
+        "backdrop:bg-[rgb(11_26_21/0.45)]",
         className,
       )}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] p-4">
+      <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] px-5 py-4">
         <div>
-          <h2 id="dialog-title" className="text-base font-semibold">
+          <h2 id="dialog-title" className="text-lg font-semibold leading-[26px]">
             {title}
           </h2>
           {description && (
@@ -58,12 +61,14 @@ export function Dialog({ open, onClose, title, description, children, className 
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="rounded-[var(--radius-sm)] p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-bg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+          className="-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-pill)] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
         >
-          ✕
+          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
         </button>
       </div>
-      <div className="p-4">{children}</div>
+      <div className="p-5">{children}</div>
     </dialog>
   );
 }
