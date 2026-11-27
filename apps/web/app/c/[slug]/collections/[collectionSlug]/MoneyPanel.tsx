@@ -1,7 +1,7 @@
 "use client";
 
 import { fromNaira, MoneyError } from "@kolekto/domain";
-import { Badge, Banner, Button, Dialog, Spinner, TextAreaField, TextField } from "@kolekto/ui";
+import { Banner, Button, Dialog, Spinner, TextAreaField, TextField } from "@kolekto/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { formatDistanceToNow } from "../../../../../lib/format.ts";
@@ -26,10 +26,9 @@ import {
   type LedgerFilterKey,
   type PayoutAccountView,
   type WithdrawBlock,
-  WITHDRAWAL_STATUS_LABEL,
   withdrawalCodePhase,
-  withdrawalStageLabel,
 } from "./money-view.ts";
+import { WithdrawalBadge } from "../../../../../components/StatusBadge.tsx";
 
 /** A server action that never answered (network drop, server restart) must end in a message, not a spinner. */
 const ACTION_UNREACHABLE = "Kolekto could not be reached. Check your connection and try again.";
@@ -63,7 +62,6 @@ function signedNaira(value: string): string {
   return `${negative ? "−" : "+"}${nairaText(negative ? value.slice(1) : value)}`;
 }
 
-const STATUS = WITHDRAWAL_STATUS_LABEL;
 
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
@@ -735,7 +733,7 @@ export function WithdrawalsList({
                   <span className="ml-1 text-xs font-normal text-[var(--color-text-muted)]">+ {nairaText(w.feeKobo)} fee</span>
                 )}
               </p>
-              <Badge tone={withdrawalStageLabel(w.stage, w.status).tone}>{withdrawalStageLabel(w.stage, w.status).label}</Badge>
+              <WithdrawalBadge stage={w.stage} status={w.status} />
             </div>
             <p className="text-xs text-[var(--color-text-muted)]">
               <span className="font-mono">{w.reference}</span> · {w.accountName} · {w.bankName} ••••{w.accountLast4} ·{" "}

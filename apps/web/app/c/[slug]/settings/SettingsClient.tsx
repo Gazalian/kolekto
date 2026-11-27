@@ -2,7 +2,7 @@
 
 import type { Community, CommunityNoticeStatus, OfficerInvitation, OfficerRole, OfficerTerm } from "@kolekto/db";
 import { OFFICER_ROLES } from "@kolekto/validation";
-import { Badge, Banner, Button, CheckboxField, Dialog, SelectField, TextField } from "@kolekto/ui";
+import { Banner, Button, CheckboxField, Dialog, SelectField, TextField } from "@kolekto/ui";
 import { type ReactNode, useState, useTransition } from "react";
 import {
   attestCommunityNoticeAction,
@@ -14,6 +14,7 @@ import {
 } from "./actions.ts";
 import type { ApproverPanelState } from "./approver-view.ts";
 import { WithdrawalApprovers } from "./WithdrawalApprovers.tsx";
+import { StatusBadge } from "../../../../components/StatusBadge.tsx";
 
 interface OfficerTermWithUser extends OfficerTerm {
   users: { full_name: string } | null;
@@ -98,7 +99,7 @@ function NotificationsTab({
     <div className="flex max-w-2xl flex-col gap-4">
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">Member email notifications</h2>
-        <Badge tone={status.attested ? "success" : "warning"}>{status.attested ? "On" : "Off"}</Badge>
+        <StatusBadge domain="toggle" value={status.attested ? "on" : "off"} />
       </div>
 
       <p className="text-sm text-[var(--color-text-muted)]">

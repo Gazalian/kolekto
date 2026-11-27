@@ -7,7 +7,7 @@ import {
   type CommunityCollectionFigures,
   type CommunityOverview,
 } from "@kolekto/db";
-import { Badge, ErrorState } from "@kolekto/ui";
+import { ErrorState } from "@kolekto/ui";
 import { Plus, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,6 +16,7 @@ import { communityTypeLabel, formatShortDate } from "../../../lib/community-disp
 import { getCommunityAccess, hasPermission } from "../../../lib/permissions.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { CollectionsPanel, MoneyPanel, RecentActivity, StatGrid, VerificationCard } from "./overview-parts.tsx";
+import { StatusBadge } from "../../../components/StatusBadge.tsx";
 
 export const metadata = { title: "Overview" };
 
@@ -68,7 +69,7 @@ export default async function CommunityOverviewPage({ params }: { params: Promis
             {!c.is_personal && <span>{communityTypeLabel(c.type)}</span>}
             {!c.is_personal && <span aria-hidden="true">·</span>}
             <span>Since {formatShortDate(c.created_at)}</span>
-            {c.status !== "active" && <Badge tone="warning">{c.status}</Badge>}
+            {c.status !== "active" && <StatusBadge domain="community" value={c.status} />}
           </p>
           {c.description && (
             <p className="mt-2 line-clamp-2 max-w-2xl text-sm text-[var(--color-text-muted)]">{c.description}</p>

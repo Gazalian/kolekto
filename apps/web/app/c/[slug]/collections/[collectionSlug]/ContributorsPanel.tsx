@@ -1,7 +1,7 @@
 "use client";
 
 import { Badge, Banner, Button, Card, CardBody, Dialog } from "@kolekto/ui";
-import { Download, Search } from "lucide-react";
+import { Download, Search, UserCheck } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
 import { formatDate } from "../../../../../lib/collection-display.ts";
 import {
@@ -20,6 +20,7 @@ import {
   type ContributorFieldDef,
   type ContributorView,
 } from "./contributor-register.ts";
+import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
 
 /**
  * The register's server filter. Acknowledging a payment is no longer part of
@@ -244,7 +245,7 @@ function ContributorRowItem({
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-2">
             <span className="truncate text-sm font-medium text-[var(--color-text)]">{row.name}</span>
-            {row.isMember && <Badge tone="info">Member</Badge>}
+            {row.isMember && <Badge tone="neutral" icon={<UserCheck aria-hidden="true" />}>Member</Badge>}
             {row.personPayments > 1 && (
               <span className="text-xs text-[var(--color-text-muted)]">· paid {row.personPayments} times</span>
             )}
@@ -260,7 +261,7 @@ function ContributorRowItem({
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <span className="text-sm font-semibold tabular-nums text-[var(--color-text)]">{nairaText(row.amountKobo)}</span>
-          <Badge tone="success">Successful</Badge>
+          <StatusBadge domain="payment" value="successful" />
         </span>
       </button>
     </li>

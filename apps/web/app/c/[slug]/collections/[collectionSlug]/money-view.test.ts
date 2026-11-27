@@ -141,8 +141,8 @@ describe("headlineChange", () => {
 describe("payment status and withdrawal eligibility are separate", () => {
   const fmt = (iso: string) => iso.slice(0, 10);
 
-  it("a successful payment is labelled Successful whatever its eligibility", () => {
-    expect(PAYMENT_STATUS_LABEL.successful).toEqual({ label: "Successful", tone: "success" });
+  it("a successful payment is labelled Received whatever its eligibility", () => {
+    expect(PAYMENT_STATUS_LABEL.successful).toEqual({ label: "Received", tone: "success" });
   });
 
   it("describes each eligibility without calling the payment pending", () => {

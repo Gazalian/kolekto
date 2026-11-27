@@ -9,7 +9,6 @@ import type {
   MemberGroup,
 } from "@kolekto/db";
 import {
-  Badge,
   Banner,
   Button,
   Dialog,
@@ -41,6 +40,7 @@ import { InviteLinkDialog } from "./InviteLinkDialog.tsx";
 import { MemberIdsPanel, type MembershipIdAccess } from "./MemberIdsPanel.tsx";
 import { MemberProfileConfig } from "./MemberProfileConfig.tsx";
 import { GroupsManager, type GroupRow } from "./GroupsManager.tsx";
+import { StatusBadge } from "../../../../components/StatusBadge.tsx";
 
 export interface MemberRow {
   member: Member;
@@ -49,15 +49,6 @@ export interface MemberRow {
   groupIds: string[];
 }
 
-const STATUS_TONE: Record<Member["status"], "neutral" | "success" | "warning" | "danger" | "info"> = {
-  active: "success",
-  unclaimed: "neutral",
-  invited: "info",
-  pending_approval: "warning",
-  suspended: "warning",
-  archived: "neutral",
-  merged: "neutral",
-};
 
 export function MembersClient({
   slug,
@@ -261,7 +252,7 @@ export function MembersClient({
                   {row.groupIds.length === 0 ? "—" : row.groupIds.map(groupName).filter(Boolean).join(", ")}
                 </Td>
                 <Td data-label="Status">
-                  <Badge tone={STATUS_TONE[row.member.status]}>{row.member.status.replace("_", " ")}</Badge>
+                  <StatusBadge domain="member" value={row.member.status} />
                 </Td>
                 <Td data-label="">
                   <div className="flex justify-end gap-2">
@@ -700,7 +691,7 @@ function InviteLinksSection({ slug, inviteLinks }: { slug: string; inviteLinks: 
             <Tr key={link.id}>
               <Td data-label="Label">{link.label ?? "—"}</Td>
               <Td data-label="Status">
-                <Badge tone={link.status === "active" ? "success" : "neutral"}>{link.status}</Badge>
+                <StatusBadge domain="inviteLink" value={link.status} />
               </Td>
               <Td data-label="Uses">
                 {link.uses}

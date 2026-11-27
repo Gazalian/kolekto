@@ -3,6 +3,7 @@ import { Badge } from "@kolekto/ui";
 import { CheckCircle2, Circle, Clock, Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { identityLevelView } from "../../lib/community-display.ts";
+import { StatusBadge } from "../../components/StatusBadge.tsx";
 
 /**
  * Personal verification, read from the database only:
@@ -97,8 +98,8 @@ function Step({
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--color-text)]">
           {title}
-          {state === "locked" && <Badge tone="neutral">Not available yet</Badge>}
-          {state === "waiting" && <Badge tone="warning">In review</Badge>}
+          {state === "locked" && <StatusBadge domain="personalCheck" value="locked" />}
+          {state === "waiting" && <StatusBadge domain="personalCheck" value="waiting" />}
         </p>
         <p className="text-xs text-[var(--color-text-muted)]">{detail}</p>
       </div>

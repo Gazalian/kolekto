@@ -7,6 +7,8 @@
  * one of them (and more) when a withdrawal is actually requested.
  */
 
+import { STATUS_MAPS, statusView, withdrawalView } from "../../../../../lib/status-display.ts";
+
 /** Who is expected to pay, as `app.collection_expected_summary` reports it. Kobo as strings. */
 export interface ExpectedView {
   supported: boolean;
@@ -169,7 +171,7 @@ export function headlineChange(entry: {
 /** The Activity filters, in the order shown. Values match app.collection_payment_activity. */
 export const ACTIVITY_FILTERS = [
   { key: "all", label: "All" },
-  { key: "successful", label: "Successful" },
+  { key: "successful", label: "Received" },
   { key: "pending", label: "Pending" },
   { key: "failed", label: "Failed" },
   { key: "withdrawals", label: "Withdrawals" },
@@ -178,47 +180,27 @@ export type ActivityFilterKey = (typeof ACTIVITY_FILTERS)[number]["key"];
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
-/** The payment's own status. "Successful" is final the moment the payment is verified. */
-export const PAYMENT_STATUS_LABEL: Record<string, { label: string; tone: Tone }> = {
-  successful: { label: "Successful", tone: "success" },
-  pending: { label: "Pending", tone: "warning" },
-  under_review: { label: "Being checked", tone: "info" },
-  failed: { label: "Failed", tone: "danger" },
-};
+const labelTone = (view: { label: string; tone: Tone }) => ({ label: view.label, tone: view.tone });
 
-/** A withdrawal's status in the words the organiser uses. Successful only after the payout is confirmed. */
-export const WITHDRAWAL_STATUS_LABEL: Record<
-  "requested" | "approved" | "processing" | "paid" | "failed" | "rejected" | "cancelled" | "reversed",
-  { label: string; tone: Tone }
-> = {
-  requested: { label: "Awaiting approval", tone: "warning" },
-  approved: { label: "Processing", tone: "info" },
-  processing: { label: "Processing", tone: "info" },
-  paid: { label: "Successful", tone: "success" },
-  failed: { label: "Failed — returned to balance", tone: "danger" },
-  rejected: { label: "Rejected", tone: "neutral" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
-  reversed: { label: "Reversed — returned to balance", tone: "danger" },
-};
+/** The payment's own status. "Received" is final the moment the payment is verified. Source: lib/status-display.ts. */
+export const PAYMENT_STATUS_LABEL: Record<string, { label: string; tone: Tone }> = Object.fromEntries(
+  Object.keys(STATUS_MAPS.payment).map((k) => [k, labelTone(statusView("payment", k))]),
+);
+
+const WITHDRAWAL_STATUSES = ["requested", "approved", "processing", "paid", "failed", "rejected", "cancelled", "reversed"] as const;
+type WithdrawalStatus = (typeof WITHDRAWAL_STATUSES)[number];
+
+/** A withdrawal's status in the words the organiser uses. "Paid out" only after the payout is confirmed. */
+export const WITHDRAWAL_STATUS_LABEL = Object.fromEntries(
+  WITHDRAWAL_STATUSES.map((k) => [k, labelTone(statusView("withdrawal", k))]),
+) as Record<WithdrawalStatus, { label: string; tone: Tone }>;
 
 /**
  * The two-approval stage of a withdrawal (owner decision 2026-11-19), as the
  * badge shows it. Past `ready_for_transfer` the status label applies.
  */
-export function withdrawalStageLabel(
-  stage: string,
-  status: keyof typeof WITHDRAWAL_STATUS_LABEL,
-): { label: string; tone: Tone } {
-  switch (stage) {
-    case "awaiting_member_verification":
-      return { label: "Waiting for the requester's code", tone: "warning" };
-    case "awaiting_owner_approval":
-      return { label: "Waiting for administrator review", tone: "warning" };
-    case "ready_for_transfer":
-      return { label: "Approved — queued for transfer", tone: "info" };
-    default:
-      return WITHDRAWAL_STATUS_LABEL[status];
-  }
+export function withdrawalStageLabel(stage: string, status: WithdrawalStatus): { label: string; tone: Tone } {
+  return labelTone(withdrawalView(stage, status));
 }
 
 /** Same as app.request_withdrawal_otp's cooldown; the state's resend time is the latest challenge's creation + this. */

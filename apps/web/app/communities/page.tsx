@@ -1,17 +1,18 @@
 import { listMyCommunities, type MyCommunity } from "@kolekto/db";
 import { Badge, ErrorState } from "@kolekto/ui";
-import { ChevronRight, Mail, Plus, ShieldCheck } from "lucide-react";
+import { ChevronRight, Mail, Plus, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
 import { AuthenticatedTopBar } from "../../components/AuthenticatedTopBar.tsx";
 import { requireUser } from "../../lib/auth.ts";
 import { requireCallerContext } from "../../lib/caller.ts";
 import {
   communityTypeLabel,
-  communityVerification,
+  verificationKey,
   initials,
   isManagingRole,
   roleLabel,
 } from "../../lib/community-display.ts";
+import { StatusBadge } from "../../components/StatusBadge.tsx";
 
 export const metadata = { title: "Your communities" };
 
@@ -107,7 +108,6 @@ function Section({ title, count, children }: { title: string; count?: number; ch
 }
 
 function CommunityCard({ community: c }: { community: MyCommunity }) {
-  const verification = communityVerification(c.verificationStatus);
   const name = c.isPersonal ? "My Workspace" : c.name;
   return (
     <Link
@@ -129,16 +129,13 @@ function CommunityCard({ community: c }: { community: MyCommunity }) {
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={isManagingRole(c.role) ? "info" : "neutral"}>
+          <Badge tone="neutral" icon={isManagingRole(c.role) ? <ShieldCheck aria-hidden="true" /> : <Users aria-hidden="true" />}>
             {c.title ? `${c.title} · ${roleLabel(c.role)}` : roleLabel(c.role)}
           </Badge>
           {!c.isPersonal && (
-            <Badge tone={verification.tone}>
-              {c.verificationStatus === "verified" && <ShieldCheck className="h-3 w-3" aria-hidden="true" />}
-              {verification.label}
-            </Badge>
+            <StatusBadge domain="communityVerification" value={verificationKey(c.verificationStatus)} />
           )}
-          {c.status !== "active" && <Badge tone="warning">{c.status === "archived" ? "Archived" : c.status === "restricted" ? "Restricted" : "Suspended"}</Badge>}
+          {c.status !== "active" && <StatusBadge domain="community" value={c.status} />}
         </div>
         {c.collectionCount !== null && (
           <p className="text-xs text-[var(--color-text-muted)]">
