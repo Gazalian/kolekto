@@ -1,7 +1,6 @@
 "use client";
 
-import { Banner, Button } from "@kolekto/ui";
-import { Gift, Users } from "lucide-react";
+import { Banner, Button, Illustration } from "@kolekto/ui";
 import Link from "next/link";
 import { useState } from "react";
 import { skipOnboardingAction, startCollectionAction } from "./actions.ts";
@@ -28,11 +27,11 @@ export function WelcomeOptions() {
         type="button"
         disabled={!!loading}
         onClick={() => void handleAction(startCollectionAction, "collection")}
-        className="flex items-start gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60"
+        className="flex items-center gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
       >
-        <Gift className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+        <Illustration name="welcome-collection" width={64} className="shrink-0" />
         <div>
-          <p className="font-medium text-[var(--color-text)]">Create a collection</p>
+          <p className="font-semibold text-[var(--color-text)]">Create a collection</p>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
             Collect money from your class, event, association, fundraiser or group.
           </p>
@@ -43,13 +42,13 @@ export function WelcomeOptions() {
       <Link
         href="/setup/type"
         className={
-          "flex items-start gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)]" +
+          "flex items-center gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]" +
           (loading ? " pointer-events-none opacity-60" : "")
         }
       >
-        <Users className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+        <Illustration name="welcome-community" width={64} className="shrink-0" />
         <div>
-          <p className="font-medium text-[var(--color-text)]">Set up a community</p>
+          <p className="font-semibold text-[var(--color-text)]">Set up a community</p>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
             Manage members, groups, officers and multiple collections.
           </p>

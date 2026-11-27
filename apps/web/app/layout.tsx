@@ -1,29 +1,36 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import "./globals.css";
 
 /*
  * Typography (Kolekto Brand Book, section 04): Manrope for brand and product,
  * JetBrains Mono only for reference numbers, account numbers and codes.
- * next/font downloads both at build time and serves them from this origin,
- * so a contributor's phone never calls a third party for a font.
  *
- * Manrope has no naira sign (U+20A6). The fallback stack below is where the
- * browser finds ₦ (Roboto / Noto on Android, SF on iOS, Segoe on Windows).
+ * Both are committed to the repo (app/fonts, SIL Open Font License) and served
+ * from this origin by next/font/local: no request to a font CDN from a
+ * contributor's phone, and no network needed at build time (an offline CI
+ * build would fail with next/font/google). Subset to Latin, Latin Extended
+ * (incl. Yoruba ẹ and ọ), punctuation and currency; see docs/brand/README.md.
+ *
+ * Manrope has no naira sign (₦), no ṣ and no combining tone marks. The
+ * fallback stack below is where the browser finds them (Roboto / Noto on
+ * Android, SF on iOS, Segoe on Windows).
  */
-const manrope = Manrope({
-  subsets: ["latin", "latin-ext"],
+const manrope = localFont({
+  src: "./fonts/Manrope-Variable.woff2",
+  weight: "200 800",
   display: "swap",
   variable: "--font-manrope",
   fallback: ["Roboto", "Noto Sans", "Segoe UI", "system-ui", "sans-serif"],
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono-Variable.woff2",
+  weight: "100 800",
   display: "swap",
   variable: "--font-jetbrains-mono",
-  weight: ["400", "500"],
+  fallback: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
 });
 
 function siteUrl(): URL | undefined {

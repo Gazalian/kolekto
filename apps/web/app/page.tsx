@@ -91,13 +91,13 @@ export default async function HomePage() {
         </section>
       </main>
 
-      <footer className="k-pattern-emerald">
+      <footer className="k-pattern-brand">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-white sm:px-8">
           <span className="inline-flex items-center gap-3">
             <KolektoMark size={36} tone="reversed" title="" />
             <span className="text-lg font-bold">Every contribution counts.</span>
           </span>
-          <span className="text-sm text-[var(--color-success-bg)]">© Kolekto</span>
+          <span className="text-sm text-[#DCF2E8]">© Kolekto</span>
         </div>
       </footer>
     </div>

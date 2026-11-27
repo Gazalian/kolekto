@@ -41,12 +41,19 @@ input[type="radio"] {
 .k-pattern-emerald {
   background-color: var(--color-primary);
   background-image: url("/brand/pattern/gather-emerald.svg");
-  background-size: 120px 120px;
+  background-size: 240px 240px;
+}
+/* Same pattern on the fixed brand emerald, for brand panels that stay
+   emerald in dark mode too (sign-in panel, landing footer). */
+.k-pattern-brand {
+  background-color: #047857;
+  background-image: url("/brand/pattern/gather-emerald.svg");
+  background-size: 240px 240px;
 }
 .k-pattern-cream {
   background-color: #faf7f2;
   background-image: url("/brand/pattern/gather-cream.svg");
-  background-size: 120px 120px;
+  background-size: 240px 240px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .k-pattern-emerald {
