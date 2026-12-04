@@ -176,8 +176,27 @@ export default async function ContinueDraftPage({
           intervalCount: String((recurrence as CollectionRecurrence).interval_count),
           startsOn: (recurrence as CollectionRecurrence).starts_on ?? "",
           dueAfterDays: String((recurrence as CollectionRecurrence).due_after_days),
+          graceDays: String((recurrence as CollectionRecurrence).grace_days ?? 0),
+          endMode: (recurrence as CollectionRecurrence).period_count
+            ? "count"
+            : (recurrence as CollectionRecurrence).ends_on
+              ? "date"
+              : "none",
+          endsOn: (recurrence as CollectionRecurrence).ends_on ?? "",
+          periodCount: (recurrence as CollectionRecurrence).period_count
+            ? String((recurrence as CollectionRecurrence).period_count)
+            : "",
         }
-      : { frequency: "monthly", intervalCount: "1", startsOn: "", dueAfterDays: "0" },
+      : {
+          frequency: "monthly",
+          intervalCount: "1",
+          startsOn: "",
+          dueAfterDays: "0",
+          graceDays: "0",
+          endMode: "none",
+          endsOn: "",
+          periodCount: "",
+        },
     questions: ((fields ?? []) as CollectionField[]).map((field) => ({
       // The question's own key, which is how the server matches it to the
       // existing row rather than creating a second one.

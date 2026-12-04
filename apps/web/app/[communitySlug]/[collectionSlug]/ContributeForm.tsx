@@ -102,6 +102,18 @@ interface PublicField {
   required: boolean;
 }
 
+/** A member's own period on a recurring plan, in words (20261202100000). */
+const PERIOD_STATE_LABEL: Record<string, string> = {
+  due: "To pay",
+  overdue: "Overdue",
+  not_yet_due: "Not yet due — you can pay early",
+  paid: "Paid",
+  processing: "Payment in progress",
+  review: "Payment being checked",
+  exempt: "Exempt",
+  waived: "Waived",
+};
+
 export function ContributeForm({
   communitySlug,
   collectionSlug,
@@ -188,6 +200,14 @@ export function ContributeForm({
   const [payment, setPayment] = useState<ContributionResult["payment"] | null>(null);
   const [redirecting, setRedirecting] = useState(false);
   const [member, setMember] = useState<IdentifiedMember | null>(null);
+  // A recurring plan (20261202100000): the period this payment is for. The
+  // member picks; by default the oldest one they still owe.
+  const [periodKey, setPeriodKey] = useState<string | null>(null);
+  const memberPeriods = member?.periods ?? null;
+  const payablePeriods = memberPeriods?.filter((period) => period.payable) ?? [];
+  const chosenPeriod = memberPeriods
+    ? (payablePeriods.find((period) => period.cycleKey === periodKey) ?? payablePeriods[0] ?? null)
+    : null;
   const [isPending, startTransition] = useTransition();
   // One key per checkout, so a double-click or a retry after a timeout resumes
   // the same payment attempt instead of starting a second one.
@@ -405,6 +425,14 @@ export function ContributeForm({
 
   function submit(): void {
     setError(null);
+    if (amountProblem) {
+      setError(amountProblem);
+      return;
+    }
+    if (memberPeriods && !chosenPeriod) {
+      setError("There is nothing for you to pay right now — every period is paid, in progress or exempt.");
+      return;
+    }
     startTransition(async () => {
       const result = await submitContributionAction(communitySlug, collectionSlug, {
         fullName,
@@ -433,6 +461,8 @@ export function ContributeForm({
           : {}),
         answers,
         checkoutKey,
+        ...(isFundraiser ? { anonymous: allowAnonymous && anonymous } : {}),
+        ...(chosenPeriod ? { cycleKey: chosenPeriod.cycleKey } : {}),
       });
       if (result.restartCheckout) setCheckoutKey(crypto.randomUUID());
       // M10: the server cleared both identification cookies; back to the
@@ -663,7 +693,7 @@ export function ContributeForm({
             </button>
           </div>
 
-          {member.cycleLabel && (
+          {member.cycleLabel && !memberPeriods && (
             <p className="text-sm text-[var(--color-text-muted)]">For the period {member.cycleLabel}</p>
           )}
 
@@ -687,7 +717,66 @@ export function ContributeForm({
           {/* What the community expects of this member, read from their own
               obligation. `paid` is not a state anything here can produce: only
               a verified payment will ever set it. */}
-          {member.expectedAmount ? (
+          {memberPeriods ? (
+            memberPeriods.length === 0 ? (
+              <p className="text-sm text-[var(--color-text-muted)]">
+                Nothing has been asked of you yet. Each period is asked for when it opens.
+              </p>
+            ) : (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm font-semibold text-[var(--color-text)]">Which period are you paying for?</legend>
+                {memberPeriods.map((period) => {
+                  const chosen = chosenPeriod?.cycleKey === period.cycleKey;
+                  return (
+                    <label
+                      key={period.cycleKey}
+                      className={
+                        !period.payable
+                          ? "flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 opacity-70"
+                          : chosen
+                            ? "flex cursor-pointer items-start gap-3 rounded-[var(--radius-md)] border-2 border-[var(--color-primary)] bg-[var(--color-success-bg)] p-3"
+                            : "flex cursor-pointer items-start gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 hover:border-[var(--color-border-strong)]"
+                      }
+                    >
+                      <input
+                        type="radio"
+                        name="period"
+                        className="mt-1 h-4 w-4"
+                        disabled={!period.payable}
+                        checked={chosen}
+                        onChange={() => {
+                          setPeriodKey(period.cycleKey);
+                          // A different period is a different order.
+                          setCheckoutKey(crypto.randomUUID());
+                        }}
+                      />
+                      <span className="flex flex-1 flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-col">
+                          <span className="text-sm font-semibold text-[var(--color-text)]">{period.label}</span>
+                          <span className="text-xs text-[var(--color-text-muted)]">Due {period.dueOn}</span>
+                        </span>
+                        <span className="flex flex-col items-end">
+                          <span className="text-sm font-bold tabular-nums text-[var(--color-text)]">{period.amount}</span>
+                          <span
+                            className={
+                              period.state === "overdue"
+                                ? "text-xs font-semibold text-[var(--color-danger-text)]"
+                                : "text-xs text-[var(--color-text-muted)]"
+                            }
+                          >
+                            {PERIOD_STATE_LABEL[period.state] ?? "Not available"}
+                          </span>
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Each payment settles one period. Paying one does not settle the others.
+                </p>
+              </fieldset>
+            )
+          ) : member.expectedAmount ? (
             <dl className="flex flex-col gap-1 text-sm">
               <div className="flex justify-between gap-3">
                 <dt className="text-[var(--color-text-muted)]">Expected</dt>
@@ -814,7 +903,7 @@ export function ContributeForm({
 
       {/* The collection's headline amount, shown only when this contributor
           has no obligation of their own to show instead. */}
-      {amountModel === "fixed" && fixedAmount && !member?.expectedAmount && (
+      {amountModel === "fixed" && fixedAmount && !member?.expectedAmount && !memberPeriods && (
         <div className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] bg-[var(--color-ink)] px-5 py-4 text-[var(--color-on-ink)]">
           <p className="text-sm font-semibold text-[var(--color-on-ink-muted)]">Amount</p>
           <p>

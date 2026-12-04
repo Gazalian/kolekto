@@ -430,7 +430,10 @@ export const FLOWS: readonly Flow[] = [
       },
       // No dates: a plan that repeats does not close (§21).
       { kind: "whoWhen", sections: ["audience"], label: "Who's included", heading: "Who is expected to pay?" },
-      EXTRAS_STEP,
+      // No Extras step (20261202100000): a recurring plan asks no extra
+      // questions and issues no contributor references at creation. A draft
+      // saved before this keeps whatever it already had — the wizard only
+      // writes the sections its steps ask — and Settings can still change them.
       { kind: "review", sections: ["review"], label: "Review", heading: "Check the plan" },
     ],
   },

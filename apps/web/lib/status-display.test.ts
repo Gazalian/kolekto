@@ -47,6 +47,14 @@ describe("status-display: one meaning per tone", () => {
     expect(statusView("member", "suspended").tone).toBe("danger");
   });
 
+  it("reads a recurring period the same way as everywhere else", () => {
+    expect(statusView("period", "paid").tone).toBe("success");
+    expect(statusView("period", "due").tone).toBe("warning");
+    expect(statusView("period", "overdue").tone).toBe("danger");
+    expect(statusView("period", "exempt").tone).toBe(statusView("obligation", "exempt").tone);
+    expect(statusView("period", "review").tone).toBe("info");
+  });
+
   it("keeps the labels the e2e suite asserts", () => {
     expect(statusView("obligation", "unpaid").label).toBe("Not yet paid");
     expect(statusView("collection", "active").label).toBe("Open");

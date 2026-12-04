@@ -1,6 +1,7 @@
 "use client";
 
 import { Banner, Button, Card, CardBody, Dialog, Spinner, TextField } from "@kolekto/ui";
+import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { formatDistanceToNow } from "../../../../../lib/format.ts";
 import {
@@ -10,6 +11,8 @@ import {
   type ReminderSummaryView,
 } from "./money-actions.ts";
 import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
+import { describeReminderState, reminderSendFeedback } from "../../../../../lib/reminder-delivery.ts";
+import { ReminderOutcomes } from "./ReminderOutcomes.tsx";
 
 /**
  * Payment reminders to members who have not paid (design:
@@ -32,16 +35,6 @@ const BLOCKED: Record<NonNullable<ReminderRowView["blockedReason"]>, string> = {
   cooldown: "Reminded in the last 24 hours",
 };
 
-const EMAIL_STATUS: Record<string, string> = {
-  pending: "email queued",
-  sending: "email sending",
-  sent: "email sent",
-  delivered: "email delivered",
-  skipped: "email not sent",
-  failed: "email failed",
-  dead: "email failed",
-};
-
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 }
@@ -60,6 +53,7 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
   const [message, setMessage] = useState<{ tone: "danger" | "success" | "info"; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [outcomesKey, setOutcomesKey] = useState(0);
 
   const load = useCallback(() => {
     startTransition(async () => {
@@ -96,21 +90,11 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
         setMessage({ tone: "danger", text: result.error });
         return;
       }
-      const skipped = result.skipped!;
-      const notes = [
-        skipped.paid && `${skipped.paid} already paid`,
-        skipped.cooldown && `${skipped.cooldown} reminded in the last 24 hours`,
-        skipped.unreachable && `${skipped.unreachable} with no way to reach them`,
-        skipped.ineligible && `${skipped.ineligible} no longer on this collection`,
-      ].filter(Boolean);
-      setMessage({
-        tone: result.sent ? "success" : "info",
-        text:
-          (result.sent
-            ? `Reminder sent to ${result.sent} member${result.sent === 1 ? "" : "s"}.`
-            : "Nobody was reminded.") + (notes.length ? ` Skipped: ${notes.join(", ")}.` : ""),
-      });
+      // 20261204100100: clicking only QUEUES the reminder; what happened to it
+      // is shown under "Recent reminders" once the worker has handled it.
+      setMessage(reminderSendFeedback({ queued: result.sent ?? 0, skipped: result.skipped! }));
       setSelected(new Set());
+      setOutcomesKey((k) => k + 1);
       load();
     });
   }
@@ -148,17 +132,28 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
       <p className="text-xs text-[var(--color-text-muted)]">
         {summary.remindersSent === 0
           ? "No reminders sent yet."
-          : `${summary.remindersSent} reminder${summary.remindersSent === 1 ? "" : "s"} sent${summary.lastSentAt ? `, last ${formatDistanceToNow(summary.lastSentAt)}` : ""}.`}{" "}
+          : `${summary.remindersSent} reminder${summary.remindersSent === 1 ? "" : "s"} requested${summary.lastSentAt ? `, last ${formatDistanceToNow(summary.lastSentAt)}` : ""}.`}{" "}
         A reminder goes to the member&apos;s Kolekto inbox if they have an account, and by email unless they opted out.
-        Each member can be reminded at most once a day.
+        Each member can be reminded at most once a day; a reminder that could not be delivered does not count.
         {summary.exemptCount > 0 && ` ${summary.exemptCount} exempt member${summary.exemptCount === 1 ? " is" : "s are"} never reminded.`}
       </p>
 
       {!summary.collectionActive && <Banner tone="info">Reminders can be sent while the collection is taking payments.</Banner>}
+      {canSend && summary.emailNoticeAttested === false && (
+        <Banner tone="warning">
+          Reminder emails are not sent until this community confirms its member notice; members with a Kolekto account
+          still get the reminder in their inbox.{" "}
+          <Link href={`/c/${slug}/settings`} className="font-medium underline">
+            Confirm it in Settings → Notifications
+          </Link>
+          .
+        </Banner>
+      )}
       {summary.collectionActive && !summary.canSend && (
         <Banner tone="info">Sending reminders needs the reminder permission (owner, admin, treasurer or collector).</Banner>
       )}
       {message && <Banner tone={message.tone}>{message.text}</Banner>}
+      <ReminderOutcomes slug={slug} collectionSlug={collectionSlug} refreshKey={outcomesKey} />
 
       <Card>
         <CardBody className="flex flex-col gap-3">
@@ -231,7 +226,7 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
                     </div>
                     <p className="text-xs text-[var(--color-text-muted)]">
                       {r.reminderCount > 0
-                        ? `Reminded ${r.reminderCount}× · last ${formatDistanceToNow(r.lastRemindedAt!)}${r.lastEmailStatus ? ` · ${EMAIL_STATUS[r.lastEmailStatus] ?? r.lastEmailStatus}` : ""}`
+                        ? `Reminder requested ${r.reminderCount}×${r.lastRemindedAt ? ` · last ${formatDistanceToNow(r.lastRemindedAt)}` : ""}${r.lastEmailStatus ? ` · ${describeReminderState(r.lastEmailStatus)?.text ?? r.lastEmailStatus}` : ""}`
                         : "Not reminded"}
                       {r.blockedReason && r.blockedReason !== "paid" && r.blockedReason !== "exempt" && ` · ${BLOCKED[r.blockedReason]}`}
                     </p>

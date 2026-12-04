@@ -1,12 +1,19 @@
 "use client";
 
-import { formatAmountDisplay } from "@kolekto/domain";
+import {
+  describeDueDate,
+  describeFrequency,
+  describePlanEnd,
+  formatAmountDisplay,
+  formatPeriodDate,
+  lagosCalendarDate,
+} from "@kolekto/domain";
 import Link from "next/link";
 import { Card, CardBody } from "@kolekto/ui";
 import type { EventDraft } from "../EventEditor.tsx";
 import type { ItemDraft } from "../ItemsEditor.tsx";
 import type { QuestionDraft } from "../QuestionsEditor.tsx";
-import type { RecurrenceDraft } from "../RecurrenceEditor.tsx";
+import { draftPlan, type RecurrenceDraft } from "../RecurrenceEditor.tsx";
 import type { StoryDraft } from "../StoryEditor.tsx";
 import type { TierDraft } from "../TiersEditor.tsx";
 import type { FeeBearerChoice } from "../FeeConfigurator.tsx";
@@ -294,10 +301,8 @@ function PlanHeadline({
   amount: string;
   recurrence: RecurrenceDraft;
 }) {
-  const every =
-    Number(recurrence.intervalCount) > 1
-      ? `every ${recurrence.intervalCount} ${recurrence.frequency.replace(/ly$/, "")}s`
-      : `every ${recurrence.frequency.replace(/ly$/, "")}`;
+  const plan = draftPlan(recurrence, lagosCalendarDate(new Date()));
+  const every = plan ? describeFrequency(plan) : "";
 
   return (
     <Card>
@@ -306,14 +311,18 @@ function PlanHeadline({
         <p className="text-2xl font-semibold text-[var(--color-text)]">
           ₦{formatAmountDisplay(amount) || "—"} <span className="text-sm font-normal text-[var(--color-text-muted)]">{every}</span>
         </p>
-        <p className="text-sm text-[var(--color-text-muted)]">
-          {recurrence.startsOn ? `First period starts ${recurrence.startsOn}. ` : ""}
-          {Number(recurrence.dueAfterDays) > 0
-            ? `Due ${recurrence.dueAfterDays} days after each period opens.`
-            : "Due as soon as each period opens."}
-        </p>
+        {plan && (
+          <p className="text-sm text-[var(--color-text-muted)]">
+            First period starts {formatPeriodDate(plan.startsOn)}. Due {describeDueDate(plan)}
+            {plan.graceDays > 0
+              ? `, overdue ${plan.graceDays} day${plan.graceDays === 1 ? "" : "s"} after that`
+              : ""}
+            . {describePlanEnd(plan)}.
+          </p>
+        )}
         <p className="text-xs text-[var(--color-text-muted)]">
-          Each period is asked for separately. Nothing is charged automatically — you open each period yourself.
+          Each period is asked for separately and opens by itself on its start date. Nothing is charged automatically —
+          members pay through their link.
         </p>
       </CardBody>
     </Card>

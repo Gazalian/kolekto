@@ -162,6 +162,23 @@ export const STATUS_MAPS = {
     left: v("Left", "neutral", LogOut),
     not_arrived: v("Not arrived", "neutral", CircleSlash),
   },
+  /**
+   * One member, one period of a recurring plan (20261202100000). States come
+   * from app.recurring_obligation_states; "failed" is the UI's name for an
+   * unpaid period whose last checkout failed.
+   */
+  period: {
+    paid: v("Paid", "success", CheckCircle2),
+    due: v("Due", "warning", Clock),
+    overdue: v("Overdue", "danger", AlertTriangle),
+    not_yet_due: v("Not yet due", "neutral", CalendarClock),
+    processing: v("Payment in progress", "info", Hourglass),
+    review: v("Being checked", "info", Search),
+    failed: v("Payment failed", "danger", XCircle),
+    exempt: v("Exempt", "neutral", MinusCircle),
+    waived: v("Waived", "neutral", MinusCircle),
+    not_included: v("Not included", "neutral", CircleSlash),
+  },
   /** withdrawal approvers */
   approver: {
     active: v("Active", "success", ShieldCheck),

@@ -1,5 +1,6 @@
 "use client";
 
+import { describeDueDate, describeFrequency, describePlanEnd, formatPeriodDate } from "@kolekto/domain";
 import type {
   AuditLog,
   Collection,
@@ -57,6 +58,7 @@ import {
 import { PaymentActivity, RecentActivity } from "./PaymentActivity.tsx";
 import { ShareCollectionButton } from "./ShareCollection.tsx";
 import { RemindersPanel } from "./RemindersPanel.tsx";
+import { RecurringPeriodsPanel } from "./RecurringPeriodsPanel.tsx";
 import type { ContributorView, OverviewView } from "./contributor-register.ts";
 import { hasUsablePayoutAccount, payoutAccountWaiting, withdrawBlock, type ExpectedView, type PayoutAccountView } from "./money-view.ts";
 import { RichText, richTextSummary } from "../../../../../lib/rich-text.tsx";
@@ -85,6 +87,10 @@ export interface CollectionPermissions {
   /** balance.view: settlement, withdrawals and the ledger. */
   canViewBalances: boolean;
   canRequestWithdrawal: boolean;
+  /** reminder.send: remind members who have not paid. The database checks it again. */
+  canRemind?: boolean;
+  /** collection.change_amount: ask for / approve a plan amount change (second approver). */
+  canChangeAmount?: boolean;
 }
 
 /** The transitions an officer can reach from here, in the order a person would want them. Mirrors app.transition_collection_status, which is what actually decides. */
@@ -244,7 +250,11 @@ export function CollectionDetailClient({
 
   // The views inside Contributors, in the order a person reaches for them.
   const remindable = Boolean(overview) && isManaged && collection.audience_mode !== "public" && !isRecurring && collection.status !== "draft";
+  // A recurring plan, period by period: who paid which period, who is behind,
+  // and reminding them (20261202100000). Needs transaction.view (overview).
+  const periodsView = Boolean(overview) && isRecurring && collection.status !== "draft";
   const peopleViews = [
+    ...(periodsView ? [{ key: "periods", label: "Periods" }] : []),
     // Who has paid, who has not, and reminding them — a managed member list only.
     ...(remindable ? [{ key: "status", label: "Who has paid" }] : []),
     // Every successful payment, for every type of collection.
@@ -504,6 +514,7 @@ export function CollectionDetailClient({
             recurrence={recurrence}
             cycles={cycles}
             canEdit={permissions.canEdit}
+            canChangeAmount={permissions.canChangeAmount === true}
             galleryUrls={galleryUrls}
           />
         </div>
@@ -681,13 +692,28 @@ export function CollectionDetailClient({
                     {recurrence && (
                       <Row
                         label="Repeats"
-                        value={`${recurrence.frequency}${recurrence.interval_count > 1 ? ` (every ${recurrence.interval_count})` : ""}`}
+                        value={(() => {
+                          const plan = {
+                            frequency: recurrence.frequency,
+                            intervalCount: recurrence.interval_count,
+                            startsOn: recurrence.starts_on,
+                            dueAfterDays: recurrence.due_after_days,
+                            graceDays: recurrence.grace_days ?? 0,
+                            endsOn: recurrence.ends_on,
+                            periodCount: recurrence.period_count,
+                          };
+                          return `${describeFrequency(plan)}, due ${describeDueDate(plan)}. ${describePlanEnd(plan)}.`;
+                        })()}
                       />
                     )}
                     {recurrence && (
                       <Row
                         label="Periods opened"
-                        value={cycles.length === 0 ? "None yet" : cycles.map((cycle) => cycle.cycle_key).join(", ")}
+                        value={
+                          cycles.length === 0
+                            ? "None yet — the first opens on its start date"
+                            : `${cycles.length} · latest ${formatPeriodDate(cycles[0]!.period_start)}`
+                        }
                       />
                     )}
                     <Row label="Visibility" value={collection.visibility === "public" ? "Listed publicly" : "Link only"} />
@@ -815,6 +841,15 @@ export function CollectionDetailClient({
           )}
 
           {peopleView === "status" && remindable && <RemindersPanel slug={slug} collectionSlug={collection.slug} />}
+
+          {peopleView === "periods" && periodsView && (
+            <RecurringPeriodsPanel
+              slug={slug}
+              collectionSlug={collection.slug}
+              canRemind={permissions.canRemind === true}
+              collectionActive={collection.status === "active"}
+            />
+          )}
 
           {peopleView === "payments" && overview && (
             <ContributorsPanel

@@ -28,6 +28,7 @@ let displayChoices: { reference: string; anonymous: boolean }[] = [];
 let displayChoiceError: Error | null = null;
 let progressReads = 0;
 /** When set, startCheckout answers this instead of a checkout link. */
+let checkoutOverride: Record<string, unknown> | null = null;
 
 class FakeDatabaseError extends Error {
   code: string;
@@ -86,6 +87,7 @@ vi.mock("@kolekto/validation", () => ({
 vi.mock("@kolekto/payments", () => ({
   startCheckout: async (_ctx: unknown, input: Record<string, unknown>) => {
     checkoutCalls.push(input);
+    if (checkoutOverride) return checkoutOverride;
     return {
       outcome: "ok",
       attemptId: "e0000000-0000-4000-8000-000000000001",
@@ -150,6 +152,7 @@ beforeEach(() => {
   displayChoices = [];
   displayChoiceError = null;
   progressReads = 0;
+  checkoutOverride = null;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -234,5 +237,21 @@ describe("submitContributionAction() — live stock on an item order", () => {
     const result = await submit({ itemSelections: [{ itemId: ITEM_ID, quantity }] });
     expect(result.ok).toBeUndefined();
     expect(checkoutCalls).toHaveLength(0);
+  });
+});
+
+describe("submitContributionAction() — the provider refuses to start the payment", () => {
+  it("names the email address when Paystack refused it", async () => {
+    checkoutOverride = { outcome: "provider_refused", reason: "invalid_email" };
+    const result = await submit({ amount: "5000" });
+    expect(result.error).toMatch(/Paystack could not accept this email address/);
+    expect(result.restartCheckout).toBe(true);
+  });
+
+  it("keeps the generic message for any other refusal", async () => {
+    checkoutOverride = { outcome: "provider_refused" };
+    const result = await submit({ amount: "5000" });
+    expect(result.error).toBe("The payment could not be started. Please try again.");
+    expect(result.restartCheckout).toBe(true);
   });
 });

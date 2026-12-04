@@ -9,6 +9,7 @@ import {
   deleteDraftCollection,
   exemptObligation,
   openCollectionCycle,
+  openDueCollectionPeriods,
   setCollectionAudience,
   setCollectionDraftStep,
   setCollectionFeeMode,
@@ -20,6 +21,11 @@ import {
   setCollectionItems,
   setCollectionRecurrence,
   setCollectionStory,
+  updateRecurringPlan,
+  requestAmountChange,
+  decideAmountChange,
+  cancelAmountChange,
+  listAmountChangeRequests,
   setCollectionSuggestedAmounts,
   setCollectionTiers,
   syncCollectionObligations,
@@ -51,6 +57,7 @@ import {
   setCollectionFieldsSchema,
   setCollectionItemsSchema,
   setCollectionRecurrenceSchema,
+  recurringPlanTermsSchema,
   setCollectionStorySchema,
   setCollectionSuggestedAmountsSchema,
   setCollectionTiersSchema,
@@ -453,10 +460,140 @@ export async function setCollectionRecurrenceAction(
 }
 
 /**
- * Opens the next period of a recurring collection.
+ * A recurring plan's terms: when payment is due, the grace before a period
+ * counts as overdue, and when the plan ends. Applies to periods not opened yet
+ * only — a period already open keeps the due date and grace it opened with.
+ * The database enforces that and the permission (collection.draft /
+ * collection.publish). The AMOUNT of a published plan is not changed here: it
+ * needs a second approver (requestAmountChangeAction, 20261203100000).
+ */
+export async function updateRecurringPlanAction(
+  slug: string,
+  collectionSlug: string,
+  input: unknown,
+): Promise<ActionResult> {
+  const parsed = recurringPlanTermsSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the plan and try again" };
+
+  const caller = await requireCallerContext();
+  try {
+    await updateRecurringPlan(caller, {
+      collectionId: parsed.data.collectionId,
+      amountKobo: null,
+      dueAfterDays: parsed.data.dueAfterDays,
+      graceDays: parsed.data.graceDays,
+      endsOn: parsed.data.endsOn,
+      periodCount: parsed.data.periodCount,
+    });
+  } catch (error) {
+    return { error: messageFrom(error, "Could not save the plan") };
+  }
+  revalidateCollection(slug, collectionSlug);
+  return { ok: true };
+}
+
+// ── A published plan's amount: second approver (20261203100000, PRD 17.5) ──
+
+export interface AmountChangeView {
+  requestId: string;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  currentAmountKobo: string;
+  proposedAmountKobo: string;
+  reason: string | null;
+  requestedByName: string | null;
+  requestedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  appliesFromCycleKey: string | null;
+  requestedByMe: boolean;
+  canDecide: boolean;
+}
+
+export async function loadAmountChangesAction(
+  collectionId: string,
+): Promise<{ error?: string; requests?: AmountChangeView[] }> {
+  try {
+    const rows = await listAmountChangeRequests(await requireCallerContext(), collectionId);
+    return {
+      requests: rows.map((r) => ({
+        ...r,
+        currentAmountKobo: r.currentAmountKobo.toString(),
+        proposedAmountKobo: r.proposedAmountKobo.toString(),
+      })),
+    };
+  } catch (error) {
+    return { error: messageFrom(error, "Amount changes could not be loaded") };
+  }
+}
+
+/**
+ * Ask for a published plan's amount to change. Nothing changes until a
+ * different officer holding collection.change_amount approves; then the new
+ * amount applies from the next period that opens. Naira text in, kobo out.
+ */
+export async function requestAmountChangeAction(
+  slug: string,
+  collectionSlug: string,
+  input: { collectionId: string; amount: string; reason?: string },
+): Promise<ActionResult> {
+  let amountKobo: bigint;
+  try {
+    amountKobo = fromNaira(input.amount);
+  } catch {
+    return { error: "Enter the amount in naira, like 5000" };
+  }
+  if (amountKobo <= 0n) return { error: "The amount must be more than ₦0" };
+  const reason = input.reason?.trim().slice(0, 500) || null;
+  try {
+    await requestAmountChange(await requireCallerContext(), { collectionId: input.collectionId, amountKobo, reason });
+  } catch (error) {
+    return { error: messageFrom(error, "Could not request the change") };
+  }
+  revalidateCollection(slug, collectionSlug);
+  return { ok: true };
+}
+
+export async function decideAmountChangeAction(
+  slug: string,
+  collectionSlug: string,
+  input: { requestId: string; approve: boolean; note?: string },
+): Promise<ActionResult & { outcome?: "approved" | "rejected" }> {
+  try {
+    const outcome = await decideAmountChange(await requireCallerContext(), {
+      requestId: input.requestId,
+      approve: input.approve === true,
+      note: input.note?.trim().slice(0, 500) || null,
+    });
+    revalidateCollection(slug, collectionSlug);
+    return { ok: true, outcome };
+  } catch (error) {
+    return { error: messageFrom(error, "Could not record the decision") };
+  }
+}
+
+export async function cancelAmountChangeAction(
+  slug: string,
+  collectionSlug: string,
+  requestId: string,
+): Promise<ActionResult> {
+  try {
+    await cancelAmountChange(await requireCallerContext(), requestId);
+  } catch (error) {
+    return { error: messageFrom(error, "Could not withdraw the request") };
+  }
+  revalidateCollection(slug, collectionSlug);
+  return { ok: true };
+}
+
+/**
+ * Opens the next period of a recurring collection now, ahead of its schedule
+ * (the worker opens each period on its Lagos start date on its own).
  *
- * Opening a period creates nothing on its own — obligations still come from a
- * separate, deliberate sync (§38). This only says the period exists.
+ * Opening a period also asks the audience for it: for a fixed-amount plan the
+ * database creates each member's obligation for that period in the same
+ * transaction (20261202100000). A member who joined later is not asked for
+ * periods that opened before they joined.
  */
 export async function openCollectionCycleAction(
   slug: string,
@@ -572,6 +709,16 @@ export async function publishCollectionAction(
   const caller = await requireCallerContext();
   try {
     const status = await publishCollection(caller, parsed.data);
+    // A recurring plan whose start date has passed opens its due periods now rather than
+    // at the worker's next pass (20261203100200). Best effort: the publish stands either
+    // way, and the job opens them shortly if this did not. 0 for anything not recurring.
+    if (status === "active") {
+      try {
+        await openDueCollectionPeriods(caller, parsed.data.collectionId);
+      } catch {
+        // The worker catches up.
+      }
+    }
     revalidateCollection(slug, collectionSlug);
     return { ok: true, status };
   } catch (error) {
