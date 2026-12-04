@@ -265,10 +265,10 @@ test("a draft survives closing the browser, and continues where it stopped", asy
         await p.getByLabel("What is this catalogue called?").fill("Aso Ebi Order 2026");
       },
       items: async (p) => {
-        await p.getByLabel("Item").first().fill("Lace wrapper");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Lace wrapper");
         await p.getByLabel("Price").first().fill("15000");
         await p.getByRole("button", { name: "Add another item" }).click();
-        await p.getByLabel("Item").nth(1).fill("Gele");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(1).fill("Gele");
         await p.getByLabel("Price").nth(1).fill("6000");
       },
     },
@@ -295,8 +295,8 @@ test("a draft survives closing the browser, and continues where it stopped", asy
   await resumed.getByRole("button", { name: "Back" }).click(); // fees
   await resumed.getByRole("button", { name: "Back" }).click(); // items
 
-  await expect(resumed.getByLabel("Item").first()).toHaveValue("Lace wrapper");
-  await expect(resumed.getByLabel("Item").nth(1)).toHaveValue("Gele");
+  await expect(resumed.getByRole("textbox", { name: /^Item( [*])?$/ }).first()).toHaveValue("Lace wrapper");
+  await expect(resumed.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(1)).toHaveValue("Gele");
   await expect(resumed.getByLabel("Price").first()).toHaveValue("15,000");
 
   await resumed.getByRole("button", { name: "Back" }).click();

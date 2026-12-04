@@ -635,6 +635,9 @@ const WORKER_ROLE_FUNCTIONS = Object.freeze([
   "app.payment_notification_context(uuid)",
   // Organiser payment reminders (20261117100500): who in a batch still gets it, re-checked at send time.
   "app.payment_reminder_batch_recipients(uuid)",
+  // Scheduled collections (20261130100000): opens each collection on its Lagos start date. SECURITY DEFINER,
+  // refuses client roles.
+  "app.open_due_scheduled_collections(integer)",
   // Run by the insert path: the id default, the payload sanitiser trigger and the table's CHECK constraint.
   "app.uuid_generate_v7()",
   "extensions.gen_random_bytes(integer)",

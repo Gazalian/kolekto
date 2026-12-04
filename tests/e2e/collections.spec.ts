@@ -82,7 +82,7 @@ test("create a fixed collection, assign a member, publish it, and contribute fro
     fill: {
       basics: async (p) => {
         await p.getByLabel("What is this collection called?").fill("Departmental Dues 2026");
-        await p.getByLabel("What is it for?").fill("Dues for the 2026 session.");
+        await p.getByRole("textbox", { name: "What is it for?" }).fill("Dues for the 2026 session.");
       },
       amount: async (p) => {
         await p.getByLabel("Amount each person pays").fill("5000");

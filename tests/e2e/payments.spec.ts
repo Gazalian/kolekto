@@ -11,6 +11,7 @@ import {
   seedPaymentFlow,
 } from "./helpers/payments.ts";
 import { identifyWithMembershipId } from "./helpers/membership-id.ts";
+import { amountField } from "./helpers/amount.ts";
 
 /**
  * M8.5 acceptance: every collection flow can be paid end to end in a browser,
@@ -45,7 +46,7 @@ const identifyAsAda: Order = async (page, seeded) => {
 const giveAmount =
   (naira: string): Order =>
   async (page) => {
-    await page.getByLabel("How much would you like to contribute?").fill(naira);
+    await amountField(page).fill(naira);
   };
 
 /** What each flow's contributor does on the form, matching the fixture's resolved order. */
@@ -58,14 +59,14 @@ const ORDER: Record<FlowName, Order> = {
     await page.getByRole("radio", { name: /Supporter/ }).check();
   },
   items: async (page) => {
-    await page.getByRole("checkbox", { name: /Cap/ }).check();
-    await page.getByLabel("How many Cap?").fill("2");
-    await page.getByRole("checkbox", { name: /Scarf/ }).check();
+    await page.getByRole("button", { name: "Add to order Cap" }).click();
+    await page.getByRole("button", { name: "One more Cap" }).click();
+    await page.getByRole("button", { name: "Add to order Scarf" }).click();
   },
   ticketing: async (page) => {
-    await page.getByRole("checkbox", { name: /VIP/ }).check();
-    await page.getByRole("checkbox", { name: /Regular/ }).check();
-    await page.getByLabel("How many Regular?").fill("2");
+    await page.getByRole("button", { name: "Add VIP" }).click();
+    await page.getByRole("button", { name: "Add Regular" }).click();
+    await page.getByRole("button", { name: "One more Regular" }).click();
     // One name per ticket, in the order the fixture expects.
     await page.getByLabel("VIP — attendee 1").fill("Ada Guest");
     await page.getByLabel("Regular — attendee 1").fill("Bola Guest");

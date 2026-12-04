@@ -6,19 +6,17 @@ test.use({ viewport: { width: 390, height: 844 } });
 test.describe.configure({ timeout: 240_000 });
 
 /**
- * `openWizard` (helpers/wizard.ts) clicks "Collections" directly, which is
- * correct at desktop width but not here: `AppShell.tsx` hides the sidebar
- * nav below `sm:` and replaces it with a collapsed top bar — the "Collections"
- * link exists only after the "Open menu" button is pressed. First real finding
- * of this mobile pass, not a flake: both attempts of the un-patched test hung
- * the full 240s waiting for a link that was never going to appear.
+ * `openWizard` (helpers/wizard.ts) clicks "Collections" in the sidebar, which
+ * is correct at desktop width but not here: `AppShell.tsx` hides the sidebar
+ * below `sm:` and shows a tab bar at the bottom of the screen instead
+ * ("Workspace sections"). The header's "Open menu" button now opens the
+ * account sheet (profile, communities, sign out), not the navigation.
  */
 async function openWizardMobile(page: import("@playwright/test").Page): Promise<void> {
-  await page.getByRole("button", { name: "Open menu" }).click();
-  // `openWizard` clicks the link inside the sidebar (<aside>), which is hidden
-  // at this width; the open menu renders the same nav outside it.
-  const collections = { name: "Collections", exact: true } as const;
-  await page.getByRole("navigation").filter({ has: page.getByRole("link", collections) }).getByRole("link", collections).click();
+  await page
+    .getByRole("navigation", { name: "Workspace sections" })
+    .getByRole("link", { name: "Collections", exact: true })
+    .click();
   await openWizardFromCollectionsLink(page);
 }
 
@@ -100,7 +98,7 @@ test("mobile: items wizard, 390px", async ({ page }) => {
       items: async (p) => {
         await noOverflow(p, "items catalogue");
         await p.screenshot({ path: "/tmp/kolekto-qa/mobile-screens/items-01-catalogue.png", fullPage: true });
-        await p.getByLabel("Item").first().fill("Polo shirt");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Polo shirt");
         await p.getByLabel("Price").first().fill("8000");
       },
     },
