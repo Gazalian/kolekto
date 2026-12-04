@@ -54,3 +54,36 @@ export async function openDueScheduledCollections(
 export function collectionOpeningLogLine(opened: number): { msg: "collection_opening"; opened: number } | null {
   return Number.isInteger(opened) && opened > 0 ? { msg: "collection_opening", opened } : null;
 }
+
+// ── Recurring periods (20261202100000) ──────────────────────────────────────
+//
+// The same tick opens each recurring period on its Lagos start date:
+// app.open_due_collection_cycles(limit) opens the next period of every active
+// recurring collection whose start has arrived and asks that period's
+// audience to pay (obligations), under the collection row lock, SKIP LOCKED.
+// Detected separately so a database without the function, or a role without
+// the grant, keeps opening scheduled collections.
+
+/** Whether this connection may open recurring periods. */
+export async function periodOpeningAllowed(sql: postgres.Sql<Record<string, never>>): Promise<CollectionOpeningDecision> {
+  const [row] = await sql<{ ok: boolean | null }[]>`
+    select coalesce(has_function_privilege(to_regprocedure('app.open_due_collection_cycles(integer)'), 'execute'), false) as ok
+  `;
+  return row?.ok === true ? { enabled: true } : { enabled: false, reason: "open_due_collection_cycles_missing_or_not_executable" };
+}
+
+/** Open the recurring periods that have started. Returns how many periods opened. */
+export async function openDueCollectionPeriods(
+  sql: postgres.Sql<Record<string, never>> | postgres.TransactionSql<Record<string, never>>,
+  limit: number = COLLECTION_OPENING_BATCH,
+): Promise<number> {
+  const [row] = await sql<{ opened: number }[]>`
+    select app.open_due_collection_cycles(${limit}::integer) as opened
+  `;
+  return Number(row?.opened ?? 0);
+}
+
+/** Pure: a log line when periods opened; null when there is nothing to say. Counts only. */
+export function periodOpeningLogLine(opened: number): { msg: "collection_period_opening"; opened: number } | null {
+  return Number.isInteger(opened) && opened > 0 ? { msg: "collection_period_opening", opened } : null;
+}

@@ -5,7 +5,10 @@ import {
   COLLECTION_OPENING_BATCH,
   collectionOpeningAllowed,
   collectionOpeningLogLine,
+  openDueCollectionPeriods,
   openDueScheduledCollections,
+  periodOpeningAllowed,
+  periodOpeningLogLine,
 } from "../src/collection-opening.ts";
 
 type Recorded = { text: string; values: unknown[] };
@@ -57,5 +60,30 @@ describe("collectionOpeningLogLine", () => {
   it("logs only when something opened, and only a count", () => {
     assert.equal(collectionOpeningLogLine(0), null);
     assert.deepEqual(collectionOpeningLogLine(2), { msg: "collection_opening", opened: 2 });
+  });
+});
+
+describe("recurring period opening", () => {
+  it("is detected by its own exact signature", async () => {
+    const { sql, log } = fakeSql(() => [{ ok: true }]);
+    assert.deepEqual(await periodOpeningAllowed(sql), { enabled: true });
+    assert.match(log[0]!.text, /has_function_privilege\(to_regprocedure\('app\.open_due_collection_cycles\(integer\)'\)/);
+    assert.deepEqual(await periodOpeningAllowed(fakeSql(() => [{ ok: false }]).sql), {
+      enabled: false,
+      reason: "open_due_collection_cycles_missing_or_not_executable",
+    });
+  });
+
+  it("calls the database function with the batch size and returns the count", async () => {
+    const { sql, log } = fakeSql(() => [{ opened: 4 }]);
+    assert.equal(await openDueCollectionPeriods(sql), 4);
+    assert.match(log[0]!.text, /app\.open_due_collection_cycles\(\?::integer\)/);
+    assert.deepEqual(log[0]!.values, [COLLECTION_OPENING_BATCH]);
+    assert.equal(await openDueCollectionPeriods(fakeSql(() => []).sql), 0);
+  });
+
+  it("logs only a count, only when something opened", () => {
+    assert.equal(periodOpeningLogLine(0), null);
+    assert.deepEqual(periodOpeningLogLine(3), { msg: "collection_period_opening", opened: 3 });
   });
 });

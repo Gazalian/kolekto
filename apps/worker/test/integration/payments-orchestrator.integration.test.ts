@@ -307,7 +307,8 @@ describe("M8.5 payment orchestrator against the real database", () => {
         // Still inside its 30-minute hold: not the sweep's business yet.
         const held = expectOk(await checkout(tx, ctx, community, ticketing, scope.uuid()));
 
-        const report = await sweepPaymentAttempts(ctx, { limit: 1000 });
+        // 500 is the claim's upper bound (app.claim_payment_sweep_attempts, session 79: p_limit 1..500).
+        const report = await sweepPaymentAttempts(ctx, { limit: 500 });
         const mine = report.outcomes.filter((o) => o.reference === paid.reference || o.reference === held.reference);
         assert.deepEqual(mine, [{ reference: paid.reference, outcome: "completed" }]);
         assert.equal((await attemptRow(tx, paid.attemptId)).status, "completed");
@@ -316,7 +317,7 @@ describe("M8.5 payment orchestrator against the real database", () => {
         assert.deepEqual(await stockByStatus(tx, held.attemptId), { reserved: 1 });
 
         // Running it again changes nothing.
-        const again = await sweepPaymentAttempts(ctx, { limit: 1000 });
+        const again = await sweepPaymentAttempts(ctx, { limit: 500 });
         assert.deepEqual(again.outcomes.filter((o) => o.reference === paid.reference || o.reference === held.reference), []);
       });
     } finally {
@@ -378,16 +379,26 @@ describe("M8.5 payment orchestrator against the real database", () => {
                  d.dedupe_key, d.communication_category as category, d.send_class::text as send_class, e.payload
           from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
           where e.object_id = ${started.attemptId} order by e.event_type`;
-        assert.equal(deliveries.length, 2, "one email per event, even after a redelivery");
+        assert.equal(deliveries.length, 2, "one row per event, even after a redelivery");
         for (const d of deliveries) {
-          assert.equal(d.status, "pending");
-          assert.equal(d.recipient_address, payer);
-          assert.equal(d.assurance, "unverified_supplied");
           assert.equal(d.category, "essential");
           assert.equal(d.send_class, "transactional");
           assert.ok(!JSON.stringify(d.payload).includes(payer), "the address never enters the event payload");
         }
-        assert.deepEqual(deliveries.map((d) => d.dedupe_key), [`receipt:${started.attemptId}`, `payment_started:${started.attemptId}`]);
+        const [captured, initialized] = deliveries;
+        assert.equal(captured!.event_type, "payment.captured");
+        assert.deepEqual([captured!.status, captured!.recipient_address, captured!.assurance, captured!.dedupe_key],
+          ["pending", payer, "unverified_supplied", `receipt:${started.attemptId}`]);
+        // Session 80: "Payment started" processed after the payment completed is stale, so the
+        // worker writes a skipped row with no address instead of an email (notification-payment.ts;
+        // the send-time check is 20261205100200).
+        assert.equal(initialized!.event_type, "payment.initialized");
+        assert.deepEqual([initialized!.status, initialized!.recipient_address, initialized!.dedupe_key],
+          ["skipped", null, null]);
+        const [skip] = await tx<{ error_code: string | null }[]>`
+          select d.error_code from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+          where e.object_id = ${started.attemptId} and e.event_type = 'payment.initialized'`;
+        assert.equal(skip!.error_code, "payment_no_longer_in_progress");
 
         const receipt = deliveries.find((d) => d.event_type === "payment.captured")!;
         const rendered = renderTemplate({ eventType: receipt.event_type, payload: receipt.payload, appBaseUrl: APP_ORIGIN })!;

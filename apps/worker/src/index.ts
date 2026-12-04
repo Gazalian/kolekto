@@ -17,7 +17,7 @@
  * every environment, so a worker that is merely started sends nothing.
  *
  * A third, minute-by-minute stage sweeps payment attempts nobody came back
- * for (payment-sweep.ts). Local only until a real provider exists (M8.9).
+ * for (payment-sweep.ts): Paystack wherever it is configured, the fake in local.
  *
  * A fourth stage releases T+1 settlements that are due and provider-confirmed
  * (settlement-release.ts), wherever this role may execute the release.
@@ -44,13 +44,26 @@ import type { PaymentDb } from "@kolekto/db";
 import postgres from "postgres";
 
 import { processNotificationMessage } from "./notification-processor.js";
-import { PAYMENT_SWEEP_INTERVAL_MS, paymentSweepAllowed, sweepLogLine, sweepPaymentAttempts, workerPaymentContext } from "./payment-sweep.ts";
+import {
+  LATE_CHECK_INTERVAL_MS,
+  LATE_CHECK_WINDOW_HOURS,
+  lateCheckAllowed,
+  lateCheckLogLine,
+  lateCheckPaymentAttempts,
+  PAYMENT_SWEEP_INTERVAL_MS,
+  paymentSweepAllowed,
+  sweepLogLine,
+  sweepPaymentAttempts,
+} from "./payment-sweep.ts";
 import { FEE_ALARM_INTERVAL_MS, feeAlarmAllowed, readFeeAlarms, summarizeFeeAlarms } from "./payment-fee-alarm.ts";
 import {
   COLLECTION_OPENING_INTERVAL_MS,
   collectionOpeningAllowed,
   collectionOpeningLogLine,
+  openDueCollectionPeriods,
   openDueScheduledCollections,
+  periodOpeningAllowed,
+  periodOpeningLogLine,
 } from "./collection-opening.ts";
 import {
   SETTLEMENT_RELEASE_INTERVAL_MS,
@@ -84,7 +97,7 @@ import {
   withdrawalOtpLogLine,
 } from "./withdrawal-otp-delivery.ts";
 import { isEmailSendingEnabled } from "./notification-sender-state.ts";
-import { getSendLimits } from "./notification-rate-limit.ts";
+import { combinedSendCaps, getSendLimits } from "./notification-rate-limit.ts";
 import { runSenderTick } from "./notification-sender.ts";
 import { abandonBatch, FAULT_AT_HEADER, FAULT_CODE_HEADER, FAULT_READS_HEADER, handleQueueMessage, PARKED_AT_HEADER, PARKED_REASON_HEADER, PROCESSED_HEADER, type QueueMessage, type QueueOps } from "./queue-disposition.ts";
 import { checkWorkerPrivileges, enforceWorkerEnvironment, sqlPrivilegeProbe } from "./worker-guards.ts";
@@ -124,9 +137,9 @@ let running = true;
  *
  * The SES adapter needs an async startup check (GetAccount) and the
  * configured L4/L5 numbers so it can refuse to start when the provider's
- * own quotas sit at or below ours. The transactional class is the only
- * one any code path writes today (P9-3), so its numbers are what we
- * reconcile against.
+ * own quotas sit at or below ours. Both send classes share the one SES
+ * account, so the check uses the SUM of the transactional and bulk caps
+ * (20261204100200 opened bulk; see combinedSendCaps).
  */
 async function loadEmailSender(
   sql: postgres.Sql<Record<string, never>>,
@@ -140,7 +153,7 @@ async function loadEmailSender(
     const config = loadEmailConfig(environment);
     let built: EmailProvider;
     if (config.provider === "ses") {
-      const limits = await getSendLimits(sql, "transactional");
+      const limits = combinedSendCaps([await getSendLimits(sql, "transactional"), await getSendLimits(sql, "bulk")]);
       const sesConfig = {
         provider: "ses" as const,
         from: config.from,
@@ -282,15 +295,29 @@ async function main() {
   const counters = newEventStageCounters();
 
   // Never fatal: a worker that cannot sweep payments still delivers notifications.
-  let paymentSweep: ReturnType<typeof workerPaymentContext> | null = null;
+  let paymentSweep: Awaited<ReturnType<typeof paymentSweepAllowed>>["context"] = null;
   try {
-    const decision = await paymentSweepAllowed(sql, loadConfig().environment);
-    if (decision.enabled) paymentSweep = workerPaymentContext(sql);
-    console.log(JSON.stringify({ msg: "payment_sweep_state", enabled: decision.enabled, ...(decision.enabled ? {} : { reason: decision.reason }) }));
+    const { decision, context } = await paymentSweepAllowed(sql, loadConfig().environment);
+    paymentSweep = context;
+    console.log(JSON.stringify({ msg: "payment_sweep_state", ...decision }));
   } catch (err) {
     console.error(JSON.stringify({ msg: "payment_sweep_state", enabled: false, reason: "probe_failed", error: safeErrorSummary(err) }));
   }
   let lastPaymentSweep = 0;
+
+  // 20261205100000: the late-success re-check of closed attempts. Uses the
+  // sweep's provider; feature-detected on its own functions so a database
+  // without them (or without the grant) keeps the sweep running.
+  let lateCheck = false;
+  if (paymentSweep) {
+    try {
+      lateCheck = await lateCheckAllowed(sql);
+      console.log(JSON.stringify({ msg: "payment_late_check_state", enabled: lateCheck, window_hours: LATE_CHECK_WINDOW_HOURS }));
+    } catch (err) {
+      console.error(JSON.stringify({ msg: "payment_late_check_state", enabled: false, reason: "probe_failed", error: safeErrorSummary(err) }));
+    }
+  }
+  let lastLateCheck = 0;
 
   // M8.7 alarm 1 (payment-fee-alarm.ts). Read-only, never fatal.
   let feeAlarm = false;
@@ -324,6 +351,16 @@ async function main() {
     console.error(JSON.stringify({ msg: "collection_opening_state", enabled: false, reason: "probe_failed", error: safeErrorSummary(err) }));
   }
   let lastCollectionOpening = 0;
+
+  // Recurring periods reaching their start date — same tick (collection-opening.ts). Never fatal.
+  let periodOpening = false;
+  try {
+    const decision = await periodOpeningAllowed(sql);
+    periodOpening = decision.enabled;
+    console.log(JSON.stringify({ msg: "collection_period_opening_state", enabled: decision.enabled, ...(decision.enabled ? {} : { reason: decision.reason }) }));
+  } catch (err) {
+    console.error(JSON.stringify({ msg: "collection_period_opening_state", enabled: false, reason: "probe_failed", error: safeErrorSummary(err) }));
+  }
 
   // Withdrawal payouts (withdrawal-transfers.ts). Never fatal.
   let transfers: Awaited<ReturnType<typeof withdrawalTransfersAllowed>>["context"] = null;
@@ -464,6 +501,17 @@ async function main() {
       }
     }
 
+    // ── Late-success re-check of closed attempts (20261205100000) ───────────
+    if (paymentSweep && lateCheck && Date.now() - lastLateCheck >= LATE_CHECK_INTERVAL_MS) {
+      lastLateCheck = Date.now();
+      try {
+        const line = lateCheckLogLine(await lateCheckPaymentAttempts(paymentSweep));
+        if (line) (line["severity"] === "warning" ? console.warn : console.log)(JSON.stringify(line));
+      } catch (err) {
+        console.error(JSON.stringify({ msg: "payment_late_check_error", error: safeErrorSummary(err) }));
+      }
+    }
+
     // ── Payment fee alarm (M8.7) ─────────────────────────────────────────────
     if (feeAlarm && Date.now() - lastFeeAlarm >= FEE_ALARM_INTERVAL_MS) {
       lastFeeAlarm = Date.now();
@@ -488,13 +536,24 @@ async function main() {
     }
 
     // ── Scheduled collections opening ────────────────────────────────────────
-    if (collectionOpening && Date.now() - lastCollectionOpening >= COLLECTION_OPENING_INTERVAL_MS) {
+    if ((collectionOpening || periodOpening) && Date.now() - lastCollectionOpening >= COLLECTION_OPENING_INTERVAL_MS) {
       lastCollectionOpening = Date.now();
-      try {
-        const line = collectionOpeningLogLine(await openDueScheduledCollections(sql));
-        if (line) console.log(JSON.stringify(line));
-      } catch (err) {
-        console.error(JSON.stringify({ msg: "collection_opening_error", error: safeErrorSummary(err) }));
+      if (collectionOpening) {
+        try {
+          const line = collectionOpeningLogLine(await openDueScheduledCollections(sql));
+          if (line) console.log(JSON.stringify(line));
+        } catch (err) {
+          console.error(JSON.stringify({ msg: "collection_opening_error", error: safeErrorSummary(err) }));
+        }
+      }
+      // After the collections above, so a plan that opened this tick gets its first period now.
+      if (periodOpening) {
+        try {
+          const line = periodOpeningLogLine(await openDueCollectionPeriods(sql));
+          if (line) console.log(JSON.stringify(line));
+        } catch (err) {
+          console.error(JSON.stringify({ msg: "collection_period_opening_error", error: safeErrorSummary(err) }));
+        }
       }
     }
 

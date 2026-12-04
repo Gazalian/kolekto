@@ -9,6 +9,7 @@ import {
   isPaymentAction,
   paymentDedupeKey,
   PAYMENT_ACTIONS,
+  stalePaymentEmailReason,
   type PaymentContextRow,
 } from "../src/notification-payment.ts";
 import { parseAuditMessage, WATCHED_ACTIONS } from "../src/notification-rules.ts";
@@ -117,6 +118,25 @@ describe("payment notification events", () => {
   });
 });
 
+describe("stalePaymentEmailReason (mirrors the send-time recheck, 20261205100200)", () => {
+  it("payment started is true only while the checkout is open", () => {
+    assert.equal(stalePaymentEmailReason("payment.initialized", "initialized"), null);
+    assert.equal(stalePaymentEmailReason("payment.initialized", "created"), null);
+    for (const s of ["captured", "completed", "needs_review", "failed", "expired"]) {
+      assert.equal(stalePaymentEmailReason("payment.initialized", s), "payment_no_longer_in_progress", s);
+    }
+  });
+  it("not completed is false once money is recorded for the attempt (late success, late webhook, settlement)", () => {
+    for (const s of ["captured", "completed", "needs_review"]) assert.equal(stalePaymentEmailReason("payment.failed", s), "payment_no_longer_failed", s);
+    for (const s of ["failed", "expired"]) assert.equal(stalePaymentEmailReason("payment.failed", s), null, s);
+  });
+  it("being verified is stale once settled; the receipt never is", () => {
+    assert.equal(stalePaymentEmailReason("payment.needs_review", "needs_review"), null);
+    for (const s of ["captured", "completed"]) assert.equal(stalePaymentEmailReason("payment.needs_review", s), "payment_no_longer_under_review", s);
+    for (const s of ["captured", "completed", "needs_review"]) assert.equal(stalePaymentEmailReason("payment.captured", s), null, s);
+  });
+});
+
 describe("payment email templates", () => {
   const base = "https://kolekto.example";
   const payloadFor = (action: (typeof PAYMENT_ACTIONS)[number]) => buildPaymentPayload(action, msg(action), CTX);
@@ -147,12 +167,26 @@ describe("payment email templates", () => {
     assert.ok(started.text.includes("https://checkout.paystack.com/ib08os71ijqlae9"), "checkout link in text");
     assert.ok(started.html.includes("https://checkout.paystack.com/ib08os71ijqlae9"), "checkout link in html");
     assert.ok(started.text.includes("Complete your payment"), "CTA label");
+    // Session 80: under review is not confirmed, not applied, not "received".
     const review = renderTemplate({ eventType: "payment.needs_review", payload: payloadFor("payment.needs_review"), appBaseUrl: base })!;
-    assert.ok(review.text.includes("You do not need to pay again"));
-    const failed = renderTemplate({ eventType: "payment.failed", payload: payloadFor("payment.failed"), appBaseUrl: base })!;
+    assert.match(review.subject, /^Payment being verified: /);
+    assert.ok(review.text.includes("needs to be verified before it can be applied, so it is not confirmed yet"));
+    assert.ok(review.text.includes("Please don't pay again"));
+    assert.ok(review.text.includes("Kolekto is looking into it"));
+    assert.ok(!/received|safe/i.test(review.text), "never claims the payment was received or is safe");
+    // Ran out of time (expired / abandoned): "not completed within the time allowed", never "cancelled".
+    const expiredPayload = buildPaymentPayload("payment.failed", msg("payment.failed"), { ...CTX, status: "expired", failure_code: "checkout_expired" });
+    const failed = renderTemplate({ eventType: "payment.failed", payload: expiredPayload, appBaseUrl: base })!;
     assert.match(failed.subject, /^Payment not completed: /);
-    assert.ok(failed.text.includes("We have not received this payment"));
+    assert.ok(failed.text.includes("was not completed within the time allowed, so we closed it"));
+    assert.ok(failed.text.includes("We have not received a payment for it"));
+    assert.ok(failed.text.includes("don't pay again: we will email your receipt once it is confirmed"));
+    assert.ok(!/cancel/i.test(failed.text), "no 'cancelled' wording");
     assert.ok(failed.text.includes(`${base}/biochem-26/dinner`));
+    const declinedPayload = buildPaymentPayload("payment.failed", msg("payment.failed"), { ...CTX, status: "failed", failure_code: "provider_failed" });
+    const declined = renderTemplate({ eventType: "payment.failed", payload: declinedPayload, appBaseUrl: base })!;
+    assert.ok(declined.text.includes("was not successful"));
+    assert.ok(declined.text.includes("We have not received this payment"));
   });
 
   it("started email has no checkout link for a non-paystack provider or missing access code", () => {

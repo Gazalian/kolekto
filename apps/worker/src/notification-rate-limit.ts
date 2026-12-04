@@ -152,6 +152,18 @@ export async function getSendLimits(sql: Db, sendClass: SendClass): Promise<Send
 }
 
 /**
+ * The L4 / L5 caps every send class can use together (20261204100200). All
+ * classes send through the one provider account, so the SES startup check
+ * (GetAccount) must compare the SUM against the account quota, not one class.
+ */
+export function combinedSendCaps(limits: readonly Pick<SendLimits, "l4Daily" | "l5PerSecond">[]): { l4Daily: number; l5PerSecond: number } {
+  return {
+    l4Daily: limits.reduce((sum, l) => sum + l.l4Daily, 0),
+    l5PerSecond: limits.reduce((sum, l) => sum + l.l5PerSecond, 0),
+  };
+}
+
+/**
  * Delete ledger rows older than 48 hours. Standalone call; called by the
  * sender loop or a scheduled task. Returns the number of purged rows.
  */

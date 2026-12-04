@@ -288,9 +288,12 @@ async function assertNoMail(address: string): Promise<void> {
   assertNoMessageTo(await mailpitSearchTo(address), address, scope.runTag);
 }
 
+/** The APP_BASE_URL itest-worker.ts gives the child: collection announcements link to it, and render nothing without it. */
+const WORKER_APP_BASE_URL = "http://127.0.0.1:3999";
+
 /** Exactly one message matching recipient, subject and Message-ID, with the expected content. */
-async function assertDeliveredOnce(delivery: Delivery, to: string, payload: Record<string, unknown>, eventType: string, fragments: readonly string[]): Promise<MailpitListEntry> {
-  const rendered = buildEmailMessage(to, { eventType, payload });
+async function assertDeliveredOnce(delivery: Delivery, to: string, payload: Record<string, unknown>, eventType: string, fragments: readonly string[], appBaseUrl?: string): Promise<MailpitListEntry> {
+  const rendered = buildEmailMessage(to, { eventType, payload, ...(appBaseUrl === undefined ? {} : { appBaseUrl }) });
   const expected: ExpectedMessage = { to, subject: rendered.subject, messageId: expectedMessageId(delivery.id), runTag: scope.runTag };
   const entry = await until("exactly one matching Mailpit message", async () => {
     const list = await mailpitSearchTo(to);
@@ -362,71 +365,192 @@ async function makeDue(deliveryId: string): Promise<void> {
 
 // ── M13.3 Phase 1: member announcements (accountless member, attested community) ──
 
-interface Announcement {
-  readonly c: CommunityFixture;
+interface AnnouncementMember {
   readonly memberId: string;
   readonly to: string;
+}
+
+interface Announcement {
+  readonly c: CommunityFixture;
+  /** The first (in most tests the only) audience member. */
+  readonly memberId: string;
+  readonly to: string;
+  readonly members: readonly AnnouncementMember[];
   readonly collectionId: string;
 }
 
 /**
- * Real RPCs, committed, in this test's community: one accountless member, the community notice
- * attestation, and a published collection (collection.publish → queue). The member is created without
- * an address, so member.create writes a skipped confirmation and no essential email competes with the
- * announcement for the unscoped claim; the address is then set on the member record.
+ * Real RPCs, committed, in this test's community: accountless members added with an email address,
+ * the community notice attestation, and a published collection (collection.publish → queue).
+ *
+ * What one member's mailbox should receive, and nothing more:
+ *   · the member.create confirmation — essential, transactional, to the member-record address;
+ *   · the announcement — bulk, community_operational, to the same address.
+ * Publishing also queues the publisher notice (processor notifyPublisher): one transactional email
+ * to the owner who published, at the owner's confirmed account address.
+ *
+ * (Until session 83 this fixture created the member with no address and set it afterwards, on the
+ * premise that member.create would then write a skipped confirmation. The worker reads the member when
+ * it processes the message, after the address is set, so the confirmation was always pending: the
+ * premise was stale. The fixture now adds the member the way an organiser does.)
+ *
+ * `beforePublish` runs on the draft, as the organiser's pre-publish preview does.
  */
-async function publishAnnouncement(): Promise<Announcement> {
+async function publishAnnouncement(memberCount = 1, beforePublish?: (c: CommunityFixture, collectionId: string) => Promise<void>): Promise<Announcement> {
   const c = await newCommunity();
-  const to = scope.address();
-  const memberId = await asUser(c.ownerId, async (tx) => {
-    const [row] = await tx<{ id: string }[]>`
-      select app.create_member(${c.communityId}::uuid, ${`Member ${scope.runTag} ${randomBytes(4).toString("hex")}`}::text, ${runScopedPhone()}::text, null::extensions.citext)::text as id`;
-    return row!.id;
-  });
-  await admin`update public.members set email = ${to} where id = ${memberId}::uuid`;
+  const members: AnnouncementMember[] = [];
+  for (let i = 0; i < memberCount; i += 1) {
+    const to = scope.address();
+    const memberId = await asUser(c.ownerId, async (tx) => {
+      const [row] = await tx<{ id: string }[]>`
+        select app.create_member(${c.communityId}::uuid, ${`Member ${scope.runTag} ${randomBytes(4).toString("hex")}`}::text, ${runScopedPhone()}::text, ${to}::extensions.citext)::text as id`;
+      return row!.id;
+    });
+    members.push({ memberId, to });
+  }
   await asUser(c.ownerId, (tx) => tx`select app.attest_community_communication_notice(${c.communityId}::uuid, 'community-notice-v1')`);
   const collectionId = scope.uuid();
   await admin`insert into public.collections (id, community_id, slug, name, category, participation_mode, amount_model, fixed_amount_kobo, status, visibility, created_by, audience_mode)
     values (${collectionId}, ${c.communityId}, ${scope.slug()}, 'Runtime Announcement', 'dues', 'managed', 'fixed', 500000, 'draft', 'unlisted', ${c.ownerId}, 'all_members')`;
+  if (beforePublish) await beforePublish(c, collectionId);
   await asUser(c.ownerId, (tx) => tx`select app.publish_collection(${collectionId}::uuid, 'draft'::public.collection_status, null, 'all')`);
-  return { c, memberId, to, collectionId };
+  return { c, memberId: members[0]!.memberId, to: members[0]!.to, members, collectionId };
 }
 
-interface AnnouncementRow extends Delivery {
+interface PublishEmailRow extends Delivery {
   category: string | null;
   send_class: string;
   member: string | null;
+  user_id: string | null;
+  event_id: string;
 }
 
-async function announcementRow(a: Announcement): Promise<AnnouncementRow> {
-  const rows = await admin<AnnouncementRow[]>`
-    select d.id::text as id, d.channel::text as channel, d.status::text as status, d.error_code, d.attempt_count, d.next_retry_at::text as next_retry_at,
-           extract(epoch from d.next_retry_at - now())::int as retry_in_s, d.recipient_address, d.recipient_address_assurance, d.dedupe_key,
-           d.provider_message_id, (d.send_lease_token is not null) as lease_held, d.communication_category as category,
-           d.send_class::text as send_class, d.recipient_member_id::text as member
-    from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
-    where d.community_id = ${a.c.communityId}::uuid and d.channel = 'email' and e.event_type = 'collection.publish'`;
-  assert.equal(rows.length, 1, "exactly one announcement email row for this community");
+/** Every email row of this community's collection.publish event(s): the announcements and the publisher notice. */
+const publishEmailRows = (a: Announcement) => admin<PublishEmailRow[]>`
+  select d.id::text as id, d.channel::text as channel, d.status::text as status, d.error_code, d.attempt_count, d.next_retry_at::text as next_retry_at,
+         extract(epoch from d.next_retry_at - now())::int as retry_in_s, d.recipient_address, d.recipient_address_assurance, d.dedupe_key,
+         d.provider_message_id, (d.send_lease_token is not null) as lease_held, d.communication_category as category,
+         d.send_class::text as send_class, d.recipient_member_id::text as member, d.recipient_user_id::text as user_id, e.id::text as event_id
+  from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+  where d.community_id = ${a.c.communityId}::uuid and d.channel = 'email' and e.event_type = 'collection.publish'
+  order by d.created_at, d.id`;
+
+/** The announcement to one audience member: exactly one row for that member. */
+async function announcementRow(a: Announcement, memberId: string = a.memberId): Promise<PublishEmailRow> {
+  const rows = (await publishEmailRows(a)).filter((r) => r.member === memberId);
+  assert.equal(rows.length, 1, "exactly one announcement email row for this member");
   return rows[0]!;
 }
 
-/** The running (paused) worker processes this test's messages; returns the queued announcement row. */
-async function fanOut(worker: WorkerHandle, a: Announcement): Promise<AnnouncementRow> {
+/** The publisher notice: exactly one account-addressed row to the owner who published, with no member. */
+async function publisherRow(a: Announcement): Promise<PublishEmailRow> {
+  const rows = (await publishEmailRows(a)).filter((r) => r.member === null && r.user_id === a.c.ownerId);
+  assert.equal(rows.length, 1, "exactly one publisher notice for this publish");
+  return rows[0]!;
+}
+
+/** The member.create confirmation to one member: exactly one row, found by its dedupe key. */
+async function confirmationRow(a: Announcement, memberId: string = a.memberId): Promise<Delivery> {
+  const rows = (await deliveries(a.c.communityId)).filter((d) => d.channel === "email" && d.dedupe_key === emailDedupeKey("member.create", memberId));
+  assert.equal(rows.length, 1, "exactly one member.create confirmation for this member");
+  return rows[0]!;
+}
+
+/** The Message-IDs Mailpit holds for one address: the exact set, so a duplicate or a stray message fails. */
+async function messageIdsTo(address: string): Promise<string[]> {
+  const list = (await mailpitSearchTo(address)) as { messages?: { MessageID?: string; To?: { Address?: string }[] }[] };
+  return (list.messages ?? []).filter((m) => (m.To ?? []).some((r) => r.Address === address)).map((m) => m.MessageID ?? "").sort();
+}
+
+/** The attempt ledger for one delivery (the grants app.reserve_email_attempt made), oldest first. */
+/** A plain array (not the driver's Result), so it compares deeply against literals. */
+async function ledgerFor(deliveryId: string): Promise<{ send_class: string; at_ms: number }[]> {
+  return [...await admin<{ send_class: string; at_ms: number }[]>`
+    select send_class::text as send_class, (extract(epoch from attempted_at) * 1000)::float8 as at_ms
+    from public.notification_send_attempts where delivery_id = ${deliveryId}::uuid order by attempted_at, id`];
+}
+
+/**
+ * The running (paused) worker processes this test's messages. Proves the whole fan-out: per member,
+ * one essential member.create confirmation and one bulk community_operational announcement; one
+ * transactional publisher notice to the owner's confirmed address; the publish's rows under one
+ * event with no address twice; and nothing else open in the community. Returns the first member's
+ * queued announcement row.
+ */
+async function fanOut(worker: WorkerHandle, a: Announcement): Promise<PublishEmailRow> {
   await until("the collection.publish fan-out", async () => worker.linesFor("notification_event_processed").some((l) => l["action"] === "collection.publish"));
   await until("the queue to empty", queueEmpty);
   const line = worker.linesFor("notification_event_processed").find((l) => l["action"] === "collection.publish");
-  assert.deepEqual(line?.["email"], { kind: "collection", pending: 1, skipped: 0 }, "one pending announcement row");
-  const row = await announcementRow(a);
-  assert.equal(row.member, a.memberId);
-  assert.equal(row.status, "pending");
-  assert.equal(row.recipient_address, a.to);
-  assert.equal(row.category, "community_operational");
-  assert.equal(row.send_class, "bulk");
-  assert.equal(row.attempt_count, 0);
+  // The processor's email summary counts the audience evaluation only; the publisher notice is separate.
+  assert.deepEqual(line?.["email"], { kind: "collection", pending: a.members.length, skipped: 0 }, "one pending announcement row per audience member");
+
+  const rows = await publishEmailRows(a);
+  assert.equal(new Set(rows.map((r) => r.event_id)).size, 1, "one collection.publish event");
+  for (const m of a.members) {
+    const row = await announcementRow(a, m.memberId);
+    assert.deepEqual(
+      [row.status, row.recipient_address, row.category, row.send_class, row.attempt_count, row.user_id],
+      ["pending", m.to, "community_operational", "bulk", 0, null],
+      "the member's announcement: pending, to the member-record address, bulk community_operational",
+    );
+  }
+  const notice = await publisherRow(a);
+  assert.deepEqual(
+    [notice.status, notice.recipient_address, notice.recipient_address_assurance, notice.category, notice.send_class, notice.attempt_count],
+    ["pending", a.c.ownerEmail, "verified_account", null, "transactional", 0],
+    "the publisher notice: pending, to the owner's confirmed account address, transactional, no member category",
+  );
+  assert.equal(rows.length, a.members.length + 1, "the announcements and the publisher notice, and no other row");
+  const addresses = rows.map((r) => r.recipient_address!.toLowerCase());
+  assert.equal(new Set(addresses).size, addresses.length, "no address is queued twice for one publish");
+
+  const confirmations: string[] = [];
+  for (const m of a.members) {
+    const row = await confirmationRow(a, m.memberId);
+    const [extra] = await admin<{ category: string | null; send_class: string }[]>`
+      select communication_category as category, send_class::text as send_class from public.notification_deliveries where id = ${row.id}::uuid`;
+    assert.deepEqual(
+      [row.status, row.recipient_address, row.recipient_address_assurance, extra?.category, extra?.send_class, row.attempt_count],
+      ["pending", m.to, "unverified_supplied", "essential", "transactional", 0],
+      "the member's confirmation: pending, essential, transactional, to the member-record address",
+    );
+    confirmations.push(row.id);
+  }
+
   const open = (await deliveries(a.c.communityId)).filter((d) => d.channel === "email" && (d.status === "pending" || d.status === "sending"));
-  assert.deepEqual(open.map((d) => d.id), [row.id], "the announcement is this community's only open email row");
-  evidence.reading("M13.3 fan-out", { deliveryId: row.id, status: row.status, category: row.category, sendClass: row.send_class, processed: line });
-  return row;
+  assert.deepEqual(open.map((d) => d.id).sort(), [...rows.map((r) => r.id), ...confirmations].sort(), "the publish's rows and the confirmations are the community's only open email rows");
+  evidence.reading("M13.3 fan-out", { rows: rows.map((r) => ({ id: r.id, member: r.member !== null, sendClass: r.send_class, category: r.category })), confirmations, processed: line });
+  return announcementRow(a);
+}
+
+/** The original collection.publish audit message, read before any worker consumes it, for replays. */
+async function publishQueueMessage(a: Announcement): Promise<OwnedQueueMessage> {
+  const own = (await findOwnQueueMessages(admin, harness.testOwner, [a.c.communityId])).filter((m) => m.message["action"] === "collection.publish");
+  assert.equal(own.length, 1, "one collection.publish message queued");
+  assert.equal(own[0]!.readCount, 0, "nothing has read it yet");
+  return own[0]!;
+}
+
+/**
+ * Two-connection tests claim by hand with the unscoped app.claim_next_notification_delivery, which
+ * takes the oldest due row. The member's confirmation is older than the announcement, and the
+ * publisher notice shares the announcement's transaction timestamp (uuid order decides). Both are
+ * moved out of the claim's reach (a future next_retry_at, which the claim respects) so the claim is
+ * deterministic; `untouched` proves the test never acted on either.
+ */
+async function deferOtherRows(a: Announcement): Promise<{ untouched: () => Promise<void> }> {
+  const others = [await publisherRow(a), await confirmationRow(a)].map((r) => ({ id: r.id, to: r.recipient_address }));
+  for (const o of others) await admin`update public.notification_deliveries set next_retry_at = now() + interval '1 hour' where id = ${o.id}::uuid`;
+  return {
+    untouched: async () => {
+      const rows = await deliveries(a.c.communityId);
+      for (const o of others) {
+        const now = rows.find((d) => d.id === o.id)!;
+        assert.deepEqual([now.status, now.attempt_count, now.recipient_address, now.lease_held], ["pending", 0, o.to, false], "a deferred row was not claimed");
+        assert.deepEqual(await ledgerFor(o.id), [], "and has no ledger row");
+      }
+    },
+  };
 }
 
 /** The organiser records the member's own request to stop community email (the R2 writer; exclusive advisory lock). */
@@ -446,9 +570,10 @@ async function backendPid(db: ItestSql): Promise<number> {
 
 /** Advisory locks held or awaited by one backend, from pg_locks (read on the harness connection). */
 async function advisoryLocks(pid: number): Promise<{ key: string; mode: string; granted: boolean }[]> {
-  return admin<{ key: string; mode: string; granted: boolean }[]>`
+  // A plain array: C1 compares it deeply against [] (the driver's Result is an Array subclass).
+  return [...await admin<{ key: string; mode: string; granted: boolean }[]>`
     select concat_ws(':', classid, objid, objsubid) as key, mode, granted
-    from pg_locks where pid = ${pid} and locktype = 'advisory' order by key, mode`;
+    from pg_locks where pid = ${pid} and locktype = 'advisory' order by key, mode`];
 }
 
 /** A promise the test resolves itself: deterministic hand-off between the two connections. */
@@ -704,7 +829,12 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     evidence.reading("RT-4", seeds);
   });
 
-  it("RT-3: in-app-only events go through the role's remaining grants, create no email row and send nothing", async () => {
+  // Before a163948/6e8227f the worker role was not granted the collection eligibility function or
+  // app.evaluate_actor_email, and collection.publish wrote no email row ("collection_unavailable").
+  // Both are granted now, so this test proves the grants are really used: the audience evaluation
+  // runs (and finds no audience, because the seeded collection id does not exist), and the publisher
+  // notice is written from the actor's confirmed account. Nothing is sent: the switch stays OFF.
+  it("RT-3: join, publish and unpaid-reminder events go through the role's grants — the join is in-app only, the publish evaluates its audience and writes the publisher notice, the reminder writes nothing — and nothing is sent", async () => {
     const c = await newCommunity();
     const member = await createMember(c);
     const collectionId = scope.uuid();
@@ -712,65 +842,113 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     const joined = await seedOwnQueueMessage(admin, harness.testOwner, { ...base, audit_log_id: scope.uuid(), action: "member.join_via_invite", actor_type: "member", object_type: "member", object_id: member.memberId });
     const published = await seedOwnQueueMessage(admin, harness.testOwner, { ...base, audit_log_id: scope.uuid(), action: "collection.publish", actor_type: "officer", object_type: "collection", object_id: collectionId });
     const unpaid = await seedOwnQueueMessage(admin, harness.testOwner, { ...base, audit_log_id: scope.uuid(), action: "collection.remind_unpaid", actor_type: "officer", object_type: "collection", object_id: collectionId });
-    await withWorker("rt3-in-app", normalWorker(), async (worker) => {
+    await withWorker("rt3-grants", normalWorker(), async (worker) => {
       await until("all messages to be processed", async () => worker.linesFor("notification_event_processed").length === 4);
       await until("the queue to empty", queueEmpty);
       assert.equal(worker.linesFor("notification_event_skipped").length, 0, "nothing was skipped");
       const lines = worker.linesFor("notification_event_processed");
       assert.deepEqual(lines.find((l) => l["msg_id"] === joined)?.["email"], { kind: "no_row" });
       assert.equal(lines.find((l) => l["msg_id"] === joined)?.["deliveries"], 1, "the owner hears of the join, through role_permissions and officer_terms");
-      // Member announcements: the role is not granted the (unapplied) collection
-      // eligibility function, so the worker detects it and writes no email row.
-      assert.deepEqual(lines.find((l) => l["msg_id"] === published)?.["email"], { kind: "collection_unavailable" });
+      // The eligibility function is executable, so the audience is evaluated (not "collection_unavailable"); the collection does not exist, so no member qualifies.
+      assert.deepEqual(lines.find((l) => l["msg_id"] === published)?.["email"], { kind: "collection", pending: 0, skipped: 0 }, "audience evaluated through the granted function: no member row");
       assert.deepEqual(lines.find((l) => l["msg_id"] === unpaid)?.["email"], { kind: "no_row" });
-      assert.doesNotMatch(worker.output(), /Failed to process/, "no permission failure on the audience and obligation reads");
+      assert.doesNotMatch(worker.output(), /Failed to process/, "no permission failure on the audience, actor and obligation reads");
+
       const rows = await deliveries(c.communityId);
-      assert.equal(rows.filter((d) => d.channel === "in_app").length, 1);
-      assert.equal(rows.filter((d) => d.channel === "email").length, 1, "only member.create produced an email row");
+      assert.equal(rows.filter((d) => d.channel === "in_app").length, 1, "the join's in-app row");
+      const email = rows.filter((d) => d.channel === "email");
+      const confirmation = email.filter((d) => d.dedupe_key === emailDedupeKey("member.create", member.memberId));
+      assert.equal(confirmation.length, 1, "member.create's confirmation to the member");
+      assert.equal(confirmation[0]!.recipient_address, member.to);
+      const [notice] = await admin<{ id: string; event_type: string; member: string | null; user_id: string | null; send_class: string; category: string | null }[]>`
+        select d.id::text as id, e.event_type, d.recipient_member_id::text as member, d.recipient_user_id::text as user_id, d.send_class::text as send_class, d.communication_category as category
+        from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+        where d.community_id = ${c.communityId}::uuid and d.channel = 'email' and e.event_type = 'collection.publish'`;
+      const noticeRow = email.find((d) => d.id === notice?.id);
+      assert.deepEqual(
+        [notice?.member, notice?.user_id, notice?.send_class, notice?.category, noticeRow?.recipient_address, noticeRow?.recipient_address_assurance, noticeRow?.status],
+        [null, c.ownerId, "transactional", null, c.ownerEmail, "verified_account", "pending"],
+        "the publish wrote only the publisher notice, through app.evaluate_actor_email",
+      );
+      assert.deepEqual(email.map((d) => d.id).sort(), [confirmation[0]!.id, notice!.id].sort(), "no other email row: the join and the unpaid reminder wrote none");
+      await waitForTicks(2);
+      assert.equal(await ledgerRows(c.communityId), 0, "switch OFF: no reservation");
       await assertNoMail(member.to);
+      await assertNoMail(c.ownerEmail);
     });
   });
 
   // ── M13.3 Phase 1: member announcements, the send-time recheck, and the withdrawal race ──
 
-  it("M13.3-A: an eligible collection announcement — real worker fan-out → claim → recheck passes → deferred provider_daily_limited by the zero bulk cap; address kept, no ledger row, nothing in Mailpit", async () => {
+  // 20261204100200 opened the bulk class (500/day, 1/s; reviewed migration). Before it, bulk's caps
+  // were zero and this test proved "recheck passed" by reaching the L4 deferral. Now an eligible
+  // announcement is sent: the proof is that it reaches Mailpit exactly once with no skip code.
+  it("M13.3-A: an eligible collection announcement — real worker fan-out → claim → recheck passes → the member's announcement (bulk), the member's confirmation and the publisher notice (transactional) are each sent exactly once, one ledger row each in its own class, one Mailpit message each; a replay of the publish creates nothing new", async () => {
     const a = await publishAnnouncement();
+    const original = await publishQueueMessage(a);
     await withWorker("m133-a-eligible", normalWorker(), async (worker) => {
       const queued = await fanOut(worker, a);
+      const queuedNotice = await publisherRow(a);
       assert.equal(queued.next_retry_at, null, "not yet reserved");
+      assert.equal(queuedNotice.next_retry_at, null, "not yet reserved");
       const claimBefore = (await senderState()).lastClaim;
       await whileSendingEnabled(async () => {
-        const deferred = await until("the reservation to defer the announcement", async () => {
+        const [sent, notice, confirmation] = await until("the announcement, the publisher notice and the confirmation to be sent", async () => {
           const r = await announcementRow(a);
-          return r.status === "pending" && r.next_retry_at !== null ? r : null;
+          const p = await publisherRow(a);
+          const m = await confirmationRow(a);
+          return r.status === "sent" && p.status === "sent" && m.status === "sent" ? [r, p, m] as const : null;
         });
-        assert.notEqual((await senderState()).lastClaim, claimBefore, "the real worker claimed the delivery");
-        // The recheck runs first in app.reserve_email_attempt; an ineligible row would be skipped with a
-        // code and no address. Reaching L4 is the proof that it passed.
-        assert.equal(deferred.error_code, null, "not skipped by the send-time recheck");
-        assert.equal(deferred.recipient_address, a.to, "deferral, not ineligibility: the address is kept");
-        assert.equal(deferred.recipient_address_assurance, queued.recipient_address_assurance);
-        assert.equal(deferred.attempt_count, 0, "the claim's attempt increment was undone");
-        assert.equal(deferred.lease_held, false, "lease cleared");
-        assert.equal(deferred.provider_message_id, null, "no provider message id");
-        assert.ok(deferred.retry_in_s !== null && deferred.retry_in_s > 86_000 && deferred.retry_in_s <= 86_400, `L4 zero-cap fallback: retry about 24 h out (${String(deferred.retry_in_s)} s)`);
-        assert.equal(await ledgerRows(a.c.communityId), 0, "no attempt ledger row: the provider was never reached");
+        // last_claim_at is stamped once, at the end of the tick that claimed (notification-sender.ts), after each
+        // send has committed: the rows can read "sent" a moment before it moves. Wait for it; it must move.
+        await until("the claiming tick to stamp last_claim_at", async () => (await senderState()).lastClaim !== claimBefore, 20_000);
+        for (const row of [sent, notice, confirmation]) {
+          // The recheck runs first in app.reserve_email_attempt; an ineligible row would be skipped with a code.
+          assert.equal(row.error_code, null, "not skipped by the send-time recheck");
+          assert.equal(row.attempt_count, 1, "one attempt");
+          assert.equal(row.provider_message_id, expectedMessageId(row.id));
+          assert.equal(row.lease_held, false, "lease released");
+        }
+        assert.deepEqual((await ledgerFor(sent.id)).map((l) => l.send_class), ["bulk"], "the announcement: one grant, under the bulk caps (20261204100200)");
+        assert.deepEqual((await ledgerFor(notice.id)).map((l) => l.send_class), ["transactional"], "the publisher notice: one grant, under the transactional caps");
+        assert.deepEqual((await ledgerFor(confirmation.id)).map((l) => l.send_class), ["transactional"], "the confirmation: one grant, under the transactional caps");
+        assert.equal(await ledgerRows(a.c.communityId), 3, "no other grant in this community");
+
+        const allEvents = await events(a.c.communityId);
+        const publish = allEvents.find((e) => e.event_type === "collection.publish")!;
+        const created = allEvents.find((e) => e.event_key === eventKey("member.create", a.memberId))!;
+        const fragments = ["Runtime Announcement", COMMUNITY_NAME];
+        const mail = await assertDeliveredOnce(sent, a.to, publish.payload, "collection.publish", fragments, WORKER_APP_BASE_URL);
+        const noticeMail = await assertDeliveredOnce(notice, a.c.ownerEmail, publish.payload, "collection.publish", fragments, WORKER_APP_BASE_URL);
+        const confirmationMail = await assertDeliveredOnce(confirmation, a.to, created.payload, "member.create", [COMMUNITY_NAME, String(created.payload["member_code"])]);
         await waitForTicks(2);
-        const later = await announcementRow(a);
-        assert.deepEqual([later.status, later.next_retry_at, later.attempt_count], ["pending", deferred.next_retry_at, 0], "not re-claimed before it is due");
-        await assertNoMail(a.to);
-        evidence.reading("M13.3-A deferred", { deliveryId: deferred.id, status: deferred.status, retryInS: deferred.retry_in_s, addressKept: deferred.recipient_address === a.to, category: deferred.category, sendClass: deferred.send_class, ledgerRows: 0 });
+        const later = await publishEmailRows(a);
+        assert.deepEqual(later.map((r) => [r.id, r.status, r.attempt_count]).sort(), [[sent.id, "sent", 1], [notice.id, "sent", 1]].sort(), "never re-claimed or re-sent");
+        assert.equal(await ledgerRows(a.c.communityId), 3, "still three grants");
+
+        // ── Replay of the original publish message, switch still ON ─────────
+        const replayed = await seedOwnQueueMessage(admin, harness.testOwner, original.message);
+        await until("the replay to be acknowledged", async () => worker.linesFor("notification_event_processed").some((l) => l["msg_id"] === replayed));
+        await until("the queue to empty", queueEmpty);
+        await waitForTicks(2);
+        assert.equal((await events(a.c.communityId)).filter((e) => e.event_type === "collection.publish").length, 1, "replay: no second event");
+        const afterReplay = await publishEmailRows(a);
+        assert.deepEqual(afterReplay.map((r) => [r.id, r.status, r.attempt_count]).sort(), [[sent.id, "sent", 1], [notice.id, "sent", 1]].sort(), "replay: no new announcement or notice, nothing re-sent");
+        assert.equal(await ledgerRows(a.c.communityId), 3, "replay: no new grant");
+        // Each inbox holds exactly what it should: the member the confirmation and the announcement, the owner the notice.
+        assert.deepEqual(await messageIdsTo(a.to), [expectedMessageId(sent.id), expectedMessageId(confirmation.id)].sort(), "the member: one confirmation, one announcement, nothing else");
+        assert.deepEqual(await messageIdsTo(a.c.ownerEmail), [expectedMessageId(notice.id)], "the owner: one publisher notice, nothing else");
+        evidence.reading("M13.3-A sent", { announcement: sent.id, notice: notice.id, confirmation: confirmation.id, mailpitIds: [mail.ID, noticeMail.ID, confirmationMail.ID], ledger: { bulk: 1, transactional: 2 }, replayed });
       });
-      assert.equal(await ledgerRows(a.c.communityId), 0);
-      await assertNoMail(a.to);
       assert.doesNotMatch(worker.output(), /Failed to process/);
     });
   });
 
-  it("M13.3-B: an opt-out recorded after queueing is caught by the send-time recheck under the real worker — skipped opted_out, address erased, no ledger row, nothing in Mailpit", async () => {
+  it("M13.3-B: an opt-out recorded after queueing is caught by the send-time recheck under the real worker — the announcement is skipped opted_out, address erased, no ledger row, never in Mailpit; the essential confirmation and the publisher notice are unaffected and sent once", async () => {
     const a = await publishAnnouncement();
     await withWorker("m133-b-opt-out", normalWorker(), async (worker) => {
       await fanOut(worker, a);
+      const noticeQueued = await publisherRow(a);
       // The switch is OFF, so the sender claims nothing (RT-1, EV-1): the opt-out lands between queueing and reservation.
       const claimBefore = (await senderState()).lastClaim;
       await recordOptOut(a);
@@ -782,7 +960,7 @@ describe("M13.2 Phase 7 — the real worker process", () => {
           const r = await announcementRow(a);
           return r.status === "skipped" ? r : null;
         });
-        assert.notEqual((await senderState()).lastClaim, claimBefore, "the real worker claimed the delivery");
+        await until("the claiming tick to stamp last_claim_at", async () => (await senderState()).lastClaim !== claimBefore, 20_000);
         assert.equal(skipped.error_code, "opted_out", "stable reason");
         assert.equal(skipped.recipient_address, null, "address erased");
         assert.equal(skipped.recipient_address_assurance, null);
@@ -790,13 +968,33 @@ describe("M13.2 Phase 7 — the real worker process", () => {
         assert.equal(skipped.lease_held, false, "lease cleared");
         assert.equal(skipped.next_retry_at, null);
         assert.equal(skipped.provider_message_id, null, "no provider message id");
-        assert.equal(await ledgerRows(a.c.communityId), 0, "no attempt ledger row: the provider was never reached");
+        assert.deepEqual(await ledgerFor(skipped.id), [], "no attempt ledger row for the announcement: the provider was never reached");
+
+        // The opt-out is from community email. The owner's notice is not member communication, and the
+        // membership confirmation is essential: both are still sent, once.
+        const [notice, confirmation] = await until("the publisher notice and the confirmation to be sent", async () => {
+          const p = await publisherRow(a);
+          const m = await confirmationRow(a);
+          return p.status === "sent" && m.status === "sent" ? [p, m] as const : null;
+        });
+        assert.equal(notice.id, noticeQueued.id);
+        for (const row of [notice, confirmation]) {
+          assert.deepEqual([row.error_code, row.attempt_count, row.provider_message_id], [null, 1, expectedMessageId(row.id)], "sent once");
+          assert.deepEqual((await ledgerFor(row.id)).map((l) => l.send_class), ["transactional"], "one transactional grant");
+        }
+        assert.equal(await ledgerRows(a.c.communityId), 2, "the community's only grants are the notice and the confirmation");
+        const publish = (await events(a.c.communityId)).find((e) => e.event_type === "collection.publish")!;
+        const noticeMail = await assertDeliveredOnce(notice, a.c.ownerEmail, publish.payload, "collection.publish", ["Runtime Announcement", COMMUNITY_NAME], WORKER_APP_BASE_URL);
+
         await waitForTicks(2);
         assert.equal((await announcementRow(a)).status, "skipped", "terminal: never re-claimed");
-        await assertNoMail(a.to);
-        evidence.reading("M13.3-B skipped", { deliveryId: skipped.id, status: skipped.status, code: skipped.error_code, addressErased: skipped.recipient_address === null, ledgerRows: 0 });
+        const noticeLater = await publisherRow(a);
+        assert.deepEqual([noticeLater.status, noticeLater.attempt_count], ["sent", 1], "the notice is never re-sent");
+        assert.equal(await ledgerRows(a.c.communityId), 2, "still two grants");
+        assert.deepEqual(await messageIdsTo(a.to), [expectedMessageId(confirmation.id)], "the member received the confirmation and no announcement");
+        evidence.reading("M13.3-B skipped", { deliveryId: skipped.id, status: skipped.status, code: skipped.error_code, addressErased: skipped.recipient_address === null, announcementLedger: 0, notice: notice.id, confirmation: confirmation.id, noticeMailpitId: noticeMail.ID });
       });
-      await assertNoMail(a.to);
+      assert.deepEqual(await messageIdsTo(a.to), [expectedMessageId((await confirmationRow(a)).id)], "still no announcement to the member");
       assert.doesNotMatch(worker.output(), /Failed to process/);
     });
   });
@@ -805,6 +1003,7 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     const a = await publishAnnouncement();
     await withWorker("m133-c1-fanout", normalWorker(), (worker) => fanOut(worker, a));
     const queued = await announcementRow(a);
+    const others = await deferOtherRows(a);
     const workerConn = connectAsWorkerRole(gate.verified(), credential);
     const writer = connectVerified(gate.verified(), { max: 1 });
     const claimed = signal<{ id: string | null; claimed: boolean | null; pid: number }>();
@@ -839,7 +1038,9 @@ describe("M13.2 Phase 7 — the real worker process", () => {
         ["skipped", "opted_out", null, 0, false],
         "skipped opted_out, address erased, attempt undone, lease cleared",
       );
-      assert.equal(await ledgerRows(a.c.communityId), 0, "no ledger row");
+      assert.deepEqual(await ledgerFor(queued.id), [], "no ledger row");
+      await others.untouched();
+      assert.equal(await ledgerRows(a.c.communityId), 0, "no grant in this community");
       await assertNoMail(a.to);
       evidence.reading("M13.3-C1", { workerPid: claim.pid, writerPid, reservation, status: row.status, code: row.error_code });
     } finally {
@@ -850,28 +1051,34 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     }
   });
 
-  it("M13.3-C2 (two connections, Case B): the worker's recheck holds the shared lock first; the withdrawal waits on it and commits after the worker — the residual window, then the next reservation honours it", async () => {
+  // 20261204100200 opened the bulk class. Before it, A's reservation passed the recheck and then hit
+  // the zero bulk cap (provider_daily_limited), which deferred the row. Now A is granted: the residual
+  // window is a granted attempt, with its ledger row, for an address whose withdrawal commits a moment
+  // later. The test then settles that attempt the way a transient provider failure would (retry), and
+  // proves the retry's reservation honours the withdrawal. No message is sent: no worker runs here.
+  it("M13.3-C2 (two connections, Case B): the worker's recheck holds the shared lock first; the withdrawal waits on it and commits after the worker — the residual window (one granted attempt), then the next reservation honours it", async () => {
     const a = await publishAnnouncement();
     await withWorker("m133-c2-fanout", normalWorker(), (worker) => fanOut(worker, a));
     const queued = await announcementRow(a);
+    const others = await deferOtherRows(a);
     const workerConn = connectAsWorkerRole(gate.verified(), credential);
     const writer = connectVerified(gate.verified(), { max: 1 });
-    const reserved = signal<{ id: string | null; reservation: string | null; pid: number }>();
+    const reserved = signal<{ id: string | null; leaseToken: string | null; reservation: string | null; pid: number }>();
     const proceed = signal<void>();
     let workerTx: Promise<unknown> | undefined;
     let writerDone: Promise<unknown> | undefined;
     try {
       // Connection A (worker role): BEGIN → claim → reserve (recheck takes the shared advisory locks) → wait, uncommitted.
       workerTx = workerConn.begin(async (tx) => {
-        const [c] = await tx<{ id: string | null }[]>`select delivery_id::text as id from app.claim_next_notification_delivery(300)`;
+        const [c] = await tx<{ id: string | null; lease_token: string | null }[]>`select delivery_id::text as id, lease_token from app.claim_next_notification_delivery(300)`;
         const [r] = await tx<{ reservation: string }[]>`select reservation from app.reserve_email_attempt(${c!.id}::uuid)`;
         const [p] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
-        reserved.resolve({ id: c?.id ?? null, reservation: r?.reservation ?? null, pid: p!.pid });
+        reserved.resolve({ id: c?.id ?? null, leaseToken: c?.lease_token ?? null, reservation: r?.reservation ?? null, pid: p!.pid });
         await proceed.promise;
       });
       const r = await reserved.promise;
       assert.equal(r.id, queued.id, "A claimed this test's announcement");
-      assert.equal(r.reservation, "provider_daily_limited", "eligible at A's snapshot: passed the recheck, then the zero bulk cap deferred it");
+      assert.equal(r.reservation, "granted", "eligible at A's snapshot: passed the recheck and every bulk limit");
       const held = await advisoryLocks(r.pid);
       assert.ok(held.some((l) => l.mode === "ShareLock" && l.granted), "A holds a shared advisory lock");
 
@@ -897,11 +1104,18 @@ describe("M13.2 Phase 7 — the real worker process", () => {
       assert.equal(await choiceRows(a.memberId), 1, "B committed after A");
       const afterA = await announcementRow(a);
       assert.deepEqual(
-        [afterA.status, afterA.error_code, afterA.recipient_address, afterA.attempt_count],
-        ["pending", null, a.to, 0],
-        "A's outcome reflects its snapshot: deferred, address kept",
+        [afterA.status, afterA.error_code, afterA.recipient_address, afterA.attempt_count, afterA.lease_held],
+        ["sending", null, a.to, 1, true],
+        "A's outcome reflects its snapshot: granted, claimed, address kept — the residual window",
       );
-      assert.equal(await ledgerRows(a.c.communityId), 0, "no ledger row (zero bulk cap)");
+      assert.deepEqual((await ledgerFor(queued.id)).map((l) => l.send_class), ["bulk"], "one bulk grant, recorded under A's snapshot");
+
+      // A's attempt fails transiently (as a provider 4xx would): back to pending, the attempt stays consumed.
+      const [settled] = await workerConn<{ settled: boolean; reason: string | null }[]>`
+        select settled, reason from app.resolve_notification_claim(${queued.id}::uuid, ${r.leaseToken}, 'retry', 'provider_rejected_transient', null, now())`;
+      assert.equal(settled?.settled, true, "A's lease settles the attempt as a retry");
+      const retrying = await announcementRow(a);
+      assert.deepEqual([retrying.status, retrying.recipient_address, retrying.attempt_count, retrying.lease_held], ["pending", a.to, 1, false]);
 
       // The next reservation sees the now-committed withdrawal.
       await makeDue(queued.id);
@@ -912,8 +1126,14 @@ describe("M13.2 Phase 7 — the real worker process", () => {
       });
       assert.deepEqual(next, { id: queued.id, reservation: "ineligible" });
       const final = await announcementRow(a);
-      assert.deepEqual([final.status, final.error_code, final.recipient_address, final.attempt_count], ["skipped", "opted_out", null, 0]);
-      assert.equal(await ledgerRows(a.c.communityId), 0);
+      assert.deepEqual(
+        [final.status, final.error_code, final.recipient_address, final.attempt_count, final.lease_held],
+        ["skipped", "opted_out", null, 1, false],
+        "skipped opted_out, address erased; only A's attempt counted",
+      );
+      assert.deepEqual((await ledgerFor(queued.id)).map((l) => l.send_class), ["bulk"], "no second grant: the retry never reached the limits");
+      await others.untouched();
+      assert.equal(await ledgerRows(a.c.communityId), 1, "the community's only grant is A's");
       await assertNoMail(a.to);
       evidence.reading("M13.3-C2", { workerPid: r.pid, writerPid, firstReservation: r.reservation, waitingMode: waiting[0]!.mode, afterWorkerCommit: afterA.status, nextReservation: next.reservation, final: `${final.status}:${final.error_code}` });
     } finally {
@@ -923,6 +1143,76 @@ describe("M13.2 Phase 7 — the real worker process", () => {
       await workerConn.end({ timeout: 2 }).catch(() => {});
       await writer.end({ timeout: 2 }).catch(() => {});
     }
+  });
+
+  // End to end through the real worker and Mailpit, under the bulk limits 20261204100200 opened:
+  // L5 is one bulk grant per second, class-wide, so the second member's announcement is deferred
+  // (provider_rate_limited) and granted at least a second after the first. The transactional
+  // publisher notice is a different class and is not held back by it.
+  it("M13.3-D: one publish to two members — the organiser's preview count is what is queued; each member and the publisher get exactly one message; bulk grants are at least 1 s apart (L5); a replay creates no duplicate", async () => {
+    type Preview = { audience_total: number; email_eligible: number; skipped_opted_out: number; community_notice_attested: boolean };
+    let preview: Preview | undefined;
+    const a = await publishAnnouncement(2, async (c, collectionId) => {
+      [preview] = await asUser(c.ownerId, (tx) => tx<Preview[]>`
+        select audience_total, email_eligible, skipped_opted_out, community_notice_attested
+        from app.preview_collection_announcement_recipients(${collectionId}::uuid, 'announcement')`);
+    });
+    assert.ok(preview !== undefined);
+    assert.deepEqual([preview.email_eligible, preview.skipped_opted_out, preview.community_notice_attested], [2, 0, true], "the organiser is told two members will be emailed");
+    const original = await publishQueueMessage(a);
+
+    await withWorker("m133-d-two-members", normalWorker(), async (worker) => {
+      await fanOut(worker, a);
+      const queued = await publishEmailRows(a);
+      const announcementIds = a.members.map((m) => queued.find((r) => r.member === m.memberId)!.id);
+      const noticeId = (await publisherRow(a)).id;
+      const confirmationIds = await Promise.all(a.members.map(async (m) => (await confirmationRow(a, m.memberId)).id));
+      assert.equal(announcementIds.length, preview!.email_eligible, "queued exactly what the preview counted");
+
+      await whileSendingEnabled(async () => {
+        const sent = await until("every row of the publish, and the confirmations, to be sent", async () => {
+          const now = await publishEmailRows(a);
+          const confirmationsSent = (await deliveries(a.c.communityId)).filter((d) => confirmationIds.includes(d.id) && d.status === "sent").length === confirmationIds.length;
+          return confirmationsSent && now.every((r) => r.status === "sent") ? now : null;
+        });
+        for (const row of sent) {
+          assert.deepEqual([row.error_code, row.attempt_count, row.provider_message_id, row.lease_held], [null, 1, expectedMessageId(row.id), false], "sent once, on one counted attempt");
+        }
+        const bulk = (await Promise.all(announcementIds.map((id) => ledgerFor(id))));
+        for (const l of bulk) assert.deepEqual(l.map((x) => x.send_class), ["bulk"], "one bulk grant per member");
+        const [first, second] = bulk.map((l) => l[0]!.at_ms).sort((x, y) => x - y);
+        assert.ok(second! - first! >= 1_000, `L5: the second bulk grant waited for the first's 1 s window (${Math.round(second! - first!)} ms apart)`);
+        assert.deepEqual((await ledgerFor(noticeId)).map((x) => x.send_class), ["transactional"]);
+        for (const id of confirmationIds) assert.deepEqual((await ledgerFor(id)).map((x) => x.send_class), ["transactional"], "one transactional grant per confirmation");
+        assert.equal(await ledgerRows(a.c.communityId), 5, "five grants: per member a confirmation and an announcement, and the notice");
+
+        const [event] = await admin<{ payload: Record<string, unknown> }[]>`
+          select e.payload from public.notification_events e
+          where e.community_id = ${a.c.communityId}::uuid and e.event_type = 'collection.publish'`;
+        const fragments = ["Runtime Announcement", COMMUNITY_NAME];
+        const byId = new Map(sent.map((r) => [r.id, r]));
+        const mails: string[] = [];
+        for (const [i, m] of a.members.entries()) mails.push((await assertDeliveredOnce(byId.get(announcementIds[i]!)!, m.to, event!.payload, "collection.publish", fragments, WORKER_APP_BASE_URL)).ID);
+        mails.push((await assertDeliveredOnce(byId.get(noticeId)!, a.c.ownerEmail, event!.payload, "collection.publish", fragments, WORKER_APP_BASE_URL)).ID);
+
+        // ── Replay of the original publish message ──────────────────────────
+        const replayed = await seedOwnQueueMessage(admin, harness.testOwner, original.message);
+        await until("the replay to be acknowledged", async () => worker.linesFor("notification_event_processed").some((l) => l["msg_id"] === replayed));
+        await until("the queue to empty", queueEmpty);
+        await waitForTicks(2);
+        assert.equal((await events(a.c.communityId)).filter((e) => e.event_type === "collection.publish").length, 1, "replay: no second event");
+        const after = await publishEmailRows(a);
+        assert.deepEqual(after.map((r) => [r.id, r.status, r.attempt_count]).sort(), sent.map((r) => [r.id, "sent", 1]).sort(), "replay: no new row, nothing re-sent");
+        assert.equal(await ledgerRows(a.c.communityId), 5, "replay: no new grant");
+        // Exactly one delivery per intended message, and nothing else, in every inbox.
+        for (const [i, m] of a.members.entries()) {
+          assert.deepEqual(await messageIdsTo(m.to), [expectedMessageId(announcementIds[i]!), expectedMessageId(confirmationIds[i]!)].sort(), "the member: one confirmation, one announcement");
+        }
+        assert.deepEqual(await messageIdsTo(a.c.ownerEmail), [expectedMessageId(noticeId)], "the owner: one publisher notice");
+        evidence.reading("M13.3-D", { preview, announcements: announcementIds, notice: noticeId, bulkGapMs: Math.round(second! - first!), mailpitIds: mails, replayed });
+      });
+      assert.doesNotMatch(worker.output(), /Failed to process/);
+    });
   });
 
   // ── The pause-switch helper itself ──────────────────────────────────────────
@@ -1305,7 +1595,12 @@ describe("M13.2 Phase 7 — the real worker process", () => {
       ]);
       evidence.storeWorkerLog("cfg-revoked", worker, runSecrets());
       assert.equal(exit.code, 1, "non-zero exit");
-      assert.match(worker.output(), /giving up after 1 consecutive queue poll failure/);
+      // The terminate above can land on a poll in flight (CONNECTION_CLOSED, transient) before the reconnect
+      // meets the revoked credential (28P01, fatal): the worker must stop at the first refused login.
+      const pollErrors = [...worker.output().matchAll(/Queue poll error: (\{[^\n]*\})/g)].map((m) => (JSON.parse(m[1]!) as { code?: string }).code);
+      assert.equal(pollErrors.at(-1), "28P01", "it stops at the first refused login");
+      assert.ok(pollErrors.length <= 2 && pollErrors.slice(0, -1).every((c) => c === "CONNECTION_CLOSED"), `nothing but the terminated poll before it (${pollErrors.join(", ")})`);
+      assert.match(worker.output(), new RegExp(`giving up after ${pollErrors.length} consecutive queue poll failure`));
       evidence.reading("CFG-REVOKED", { exit });
     } finally {
       credential = await issueWorkerCredential(admin);

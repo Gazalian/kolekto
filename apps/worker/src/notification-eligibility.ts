@@ -79,7 +79,11 @@ export type EligibilitySkipReason =
   | "unsupported_event"
   | "unverified_address_not_allowed"
   | "ambiguous_recipient_relationship"
-  | "missing_membership_relationship";
+  | "missing_membership_relationship"
+  // Session 80/81: a payment email processed after the attempt moved on.
+  | "payment_no_longer_in_progress"
+  | "payment_no_longer_failed"
+  | "payment_no_longer_under_review";
 
 export type EmailOutcome =
   | { readonly kind: "no_row" }
@@ -132,9 +136,9 @@ export function collectionEmailCategory(action: string): CollectionEmailCategory
 /**
  * Collection email is community operational communication: classed `bulk` by
  * the policy so it never consumes the transactional quota that membership
- * confirmations and officer notices rely on. Bulk caps are zero until an
- * operator raises them in a reviewed migration, so these rows defer (and age
- * out at 72 h) until bulk sending is deliberately opened.
+ * confirmations and officer notices rely on. Bulk caps were zero until
+ * 20261204100200 opened them (500/day, 1/s); with a zero cap these rows
+ * defer and age out at 72 h.
  */
 export const COLLECTION_EMAIL_SEND_CLASS = emailSendClass("community_operational") as "bulk";
 

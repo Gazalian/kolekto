@@ -392,6 +392,9 @@ describe("M13.2 Phase 8 — worker reliability", () => {
     const lock = await holdEventKey(c, member);
     try {
       await withWorker("f14-lock", normalWorker(), async (worker) => {
+        // The worker prints this line right after "connected", but it can arrive in a
+        // later stdout chunk: wait for the whole line before reading it.
+        await worker.waitForOutput(/\{"msg":"worker_database_timeouts"[^\n]*\n/, 10_000);
         assert.deepEqual(worker.linesFor("worker_database_timeouts"), [{ msg: "worker_database_timeouts", lock_timeout: "5s", statement_timeout: "15s", idle_in_transaction_session_timeout: "30s" }], "the bounds are really applied on the server");
 
         await awaitBlockedWorker(admin, /notification_events/);
