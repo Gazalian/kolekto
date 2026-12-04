@@ -28,6 +28,10 @@ async function signUpNewUser(page: import("@playwright/test").Page, prefix = "on
     await passwordInputs.first().fill("Test1234!");
     await passwordInputs.last().fill("Test1234!");
     await page.getByRole("button", { name: "Create account" }).click();
+    // A stack with email confirmation off (the itest stack) signs the user in at
+    // signup, and /verify forwards straight to /welcome: the check at the top of
+    // the next attempt then resumes from here instead of signing up again.
+    lastSignedUpEmail = email;
 
     try {
       await page.waitForURL(/\/verify/, { timeout: 30_000 });
