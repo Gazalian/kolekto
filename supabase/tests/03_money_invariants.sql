@@ -120,10 +120,13 @@ select is_empty(
       -- 2026-11-22: community_collection_figures only COUNTS paid withdrawals
       -- for the community overview report; it is STABLE and writes nothing
       -- (decided in 73_community_overview.sql, which asserts no row changes).
+      -- 2026-12-02: recurring_obligation_states only READS obligation status
+      -- to derive a period's state; it is a STABLE sql function and writes
+      -- nothing (decided in 82_recurring_period_tracking.sql).
       and p.proname not in ('block_manual_paid_status', 'complete_payment_capture', 'create_payment_attempt',
                             'complete_withdrawal', 'collection_reconciliation_checks', 'platform_reconciliation',
                             'payment_reminder_member_state', 'settle_withdrawal_transfer', 'guard_withdrawal',
-                            'community_collection_figures')
+                            'community_collection_figures', 'recurring_obligation_states')
     order by 1
   $$,
   'no function other than the payment capture path sets an obligation to paid — money is the only route (CASH-02, SEC-20a)'
