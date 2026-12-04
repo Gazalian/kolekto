@@ -26,8 +26,132 @@
 
 > Updated at the end of every work session. Replace this whole section each time; older detail lives in the sections below.
 
-**Last updated:** 2026-12-04, session 83 (worker fixtures, F14/F15, announcement delivery, branch review) — see the
-Session 83 report directly below. The session-82 report and the session-80 summary that follow are kept for history.
+**Last updated:** 2026-12-04, session 84 (branch separation, commits, pushes and the three stacked PRs). See the
+Session 84 report directly below. The session-83 and session-82 reports and the session-80 summary that follow are kept for history.
+
+### Session 84 — branch separation, commits, pushes and stacked PRs (2026-12-04)
+
+Scope (authorised by the owner in session 84):
+- create the local branches, commit, push and open the PRs;
+- **no** merge, auto-merge, deploy, staging or production access, real Paystack call or real email.
+
+Database work used the local itest stack only.
+
+**Done**
+- **Three stacked branches**, built from the session-83 working tree as `docs/phase-4/git-separation-plan-2026-12-03.md` describes (see its "Session 84" section for every deviation):
+
+  | Branch | Tip | Base | PR |
+  |---|---|---|---|
+  | `feat/frontend-redesign` | `cef2dbd` | `main` | #39 |
+  | `feat/collection-creation-fundraiser` | `bcc55f8` | `feat/frontend-redesign` | #40 |
+  | `feat/recurring-and-payment-reliability` | `e4d4ae0` (+ this docs commit) | `feat/collection-creation-fundraiser` | #41 |
+
+- **Built and validated in a separate git worktree.**
+  - Files were split by hunk with a script, never with `git add -p` on the live tree.
+  - The original working tree was never modified.
+  - Before the split, every changed and untracked file was saved in the local ref `refs/backup/session84-pre-split` and in a tarball. The ref is not pushed.
+- **Integrity:** the tip of branch 3 equals the session-83 working tree file for file, except:
+  - the never-commit paths (`qa-out/`, `supabase/pending-migrations/`, the evidence `runtime/` folders);
+  - the lockfile's four patch updates (below);
+  - the one placeholder change (below).
+
+  No work was lost.
+- **Each branch validated on its own:**
+  - tsc, lint, invariants and unit tests on all three tips;
+  - pgTAP on a local itest reset with exactly that branch's migration chain, for branches 2 and 3;
+  - for branch 3, the worker integration lane, the reliability suite and the payment concurrency verifier.
+
+  Branch 1 adds no migrations. Results are in the table below.
+- **Pushed in dependency order, without force.** The remote SHAs match the local ones.
+- **GitHub push protection refused branch 3 once.**
+  - Cause: the zero-filled `sk_live_000…` placeholder in `apps/worker/test/payment-sweep.test.ts`, which GitHub reads as a Stripe key. It is not a real key.
+  - Fix: the literal now uses the form `main` already uses in the adapter tests (`sk_live_stub_` + zeros). The test still proves a live-prefixed key is refused locally (13/13; worker unit suite 861/861).
+  - Only the three unpushed local commits from `feat(worker)` onwards were rebuilt, keeping their author, date and message. The pre-fix tip is kept as the local ref `refs/backup/session84-b3-pre-pushfix` (`8df002e`).
+  - No push-protection bypass was used, and no scanning rule was changed.
+- **CI found a split mistake on branch 1.** `tests/e2e/mobile/mobile-wizard.spec.ts` had gone wholly to branch 2, but its first hunk follows branch 1’s AppShell. The phone navigation moved from the “Open menu” sheet to the bottom tab bar (“Workspace sections”), so on #39 the spec waited 240 s, twice, for a link that no longer exists.
+  - Fixed by `cef2dbd` on branch 1 (that hunk only).
+  - Merged down the stack: `bcc55f8` into branch 2 and `e4d4ae0` into branch 3. Both merges left the trees byte-identical, because those branches already had the lines, so their local validation still applies.
+  - Every other branch-2 E2E change was checked and follows branch-2 features only (rich-text field, steppers, fundraiser copy).
+
+**Results (automated, local)**
+
+| Check | Branch 1 | Branch 2 | Branch 3 |
+|---|---|---|---|
+| `tsc --build` | clean | clean | clean (also at the `feat(payments)`, `feat(worker)` and `feat(web)` commits) |
+| lint | 0 errors, 1 warning | 0 errors, 1 warning | 0 errors, 1 warning (all `VerifyForm.tsx`, unchanged) |
+| invariants | 7/7 | 7/7 | 7/7 |
+| unit (web / worker / adapters / config / db / domain / migration / payments / validation) | 571 / 827 / 240 / 75 / 24 / 269 / 38 / 64 / 64 | 619 / 832 / 240 / 75 / 24 / 276 / 38 / 64 / 67 | 658 / 861 / 241 / 75 / 24 / 290 / 38 / 95 / 71 |
+| itest reset (own chain) | — (no migrations) | 161, ends `20261201100000` | 172, ends `20261205100200`, then `worker-role` and `net-lockdown` |
+| pgTAP | — | 80 files, 2,775 assertions, 0 failures | 92 files, 3,075 assertions, 0 failures |
+| worker integration `--with-smtp` (Mailpit) | — | — | 90/90 |
+| worker `--worker-reliability` | — | — | 8/8 |
+| `payment-reliability-concurrency.mjs` (scratch copy, dropped after) | — | — | 32/32 (R, L, D, O, V, C) |
+| gitleaks per staged commit + pattern scan | clean | clean | clean; also clean over all 17 non-merge commits `main..tip` |
+| `scripts/security/audit.mjs` | fails (`cross-spawn`) | fails (`cross-spawn`) | fails (`cross-spawn`) |
+
+The branch-3 unit counts are identical to session 83's combined-tree counts.
+
+**GitHub CI:**
+- **Every PR passes:** invariants, typecheck and unit tests, migrations and pgTAP, and both browser E2E shards. The CI secret scan (gitleaks) and the tracked-env check also pass.
+- **The only failing check on all three PRs is the dependency-audit step,** on `cross-spawn` (below).
+- **#39:**
+  - The first run exposed the mobile wizard split mistake (above). After `cef2dbd`, shard 1 passed (39 tests, including the three mobile wizard tests at 390 px).
+  - Twice, an E2E shard failed before any test ran, with `failed to bind host port 0.0.0.0:54322/tcp: address already in use` on the GitHub runner while it was starting the local Supabase stack. Re-running only the failed job passed.
+  - Likely cause: 54322 is inside Linux's ephemeral port range, so an outbound connection on the runner can hold it briefly. This is a pre-existing CI fragility and was not changed.
+- **#40:** green except the audit.
+- **#41:** green except the audit, at `c7b8379`. `e4d4ae0` has the same tree. This docs commit starts a new run.
+
+**Outstanding**
+- **Dependency audit:** `cross-spawn@7.0.6`, critical GHSA-ghv9-86vm-4v8m and high GHSA-m6qr-m48x-3xhh. Both are Windows-only advisories.
+  - It is a dev dependency through eslint, and the same on `main`.
+  - It was not flagged when `main` last ran CI (2026-11-27), so the advisories are newer.
+  - Not fixed and not excepted. A separate small PR on `main` should update or override it.
+- **Lockfile:** `npm install` on branch 2 resolved four newer patch versions than the lockfile tested in sessions 75–83. All branch-2 and branch-3 checks ran with these versions:
+  - `fast-equals` 5.4.7;
+  - `prosemirror-history` 1.5.3;
+  - `prosemirror-transform` 1.12.8;
+  - `prosemirror-view` 1.44.1.
+- **Not run locally on any branch tip:**
+  - the Playwright E2E suite (session 82 ran it on the combined tree; CI runs it);
+  - `supabase db diff` (CI runs it).
+- **CI E2E stack start is fragile:** the local Supabase stack can fail to bind port 54322 on the GitHub runner (twice on #39). Re-running the job passed. Not changed this session.
+- **Intermediate commits:** inside branch 3, commit (a)'s pgTAP 02 is not complete until (b), because the `get_member_payable_periods` grant line lands with (b). Only the branch tip was validated against pgTAP.
+- Carried over from session 83:
+  - no per-recipient delivery status for announcements (a product decision);
+  - the two P3 publisher-notice observations;
+  - the invalid-OTP onboarding test needs a confirmation-on stack.
+- **Not verified:**
+  - real SES delivery (Mailpit only);
+  - real Paystack transactions, refunds or webhooks (the fake provider and recorded provider statements only);
+  - staging or production;
+  - nothing was checked manually.
+
+**Environment safety:**
+- Only the local `kolekto-itest` stack was reset, through its wrapper with the confirm flag.
+- The scratch database `kolekto_scratch_payrel` was created in the itest container and dropped afterwards.
+- The pause switch read `email_sending_enabled = false` after every run.
+- No staging or production connection, no `supabase migration up --db-url`, no real email, no Paystack request.
+- Nothing was merged or deployed.
+
+**Next:**
+1. The owner reviews #39, then #40, then #41.
+2. Fix the `cross-spawn` audit on `main` in a separate PR.
+3. Merge only in stack order (#39 → #40 → #41).
+4. After each merge, retarget the next PR to `main` if GitHub does not do it.
+5. Plan the staging migration run for the 13 new migrations (`20261130100000` … `20261205100200`) as its own approved step.
+
+**Paste-ready prompt for the next session:**
+
+```
+SESSION 85 — KOLEKTO: PR REVIEW FOLLOW-UP. Read docs/phase-4/payment-integration-status-2026-11-12.md "Latest report"
+and the Session 84 section of docs/phase-4/git-separation-plan-2026-12-03.md. PRs #39 (feat/frontend-redesign -> main),
+#40 (feat/collection-creation-fundraiser -> feat/frontend-redesign) and #41 (feat/recurring-and-payment-reliability ->
+feat/collection-creation-fundraiser) are open. Tasks: (1) check CI on all three PRs and diagnose any failure from its
+logs; (2) open a separate small PR on main that resolves the cross-spawn dependency-audit failure (GHSA-ghv9-86vm-4v8m,
+GHSA-m6qr-m48x-3xhh) without excepting it; (3) address review comments on the stacked branches without force-pushing.
+Authorised: commits and pushes to these branches, new PRs. Not authorised: merging, auto-merge, deploys, staging or
+production, real Paystack or real email. Local itest only for database work.
+```
 
 ### Session 83 — announcement fixtures, F14/F15 root cause, end-to-end announcement delivery, branch readiness (2026-12-04)
 

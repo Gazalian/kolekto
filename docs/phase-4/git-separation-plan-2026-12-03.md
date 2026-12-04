@@ -248,3 +248,72 @@ session 83): `feat/frontend-redesign` → `feat/collection-creation-fundraiser` 
 **Migration order is unchanged:** branch 2 carries `20261130100000`, `20261201100000`; branch 3 carries
 `20261202100000`…`20261203100200` then `20261204100000`…`20261205100200`. pgTAP 93 needs `20261204100200`
 (bulk caps 500/day, 1/s), so it must not land before commit (b).
+
+## Session 84 — what was done (2026-12-04)
+
+The plan above was carried out:
+- branches `feat/frontend-redesign` (#39 → `main`), `feat/collection-creation-fundraiser` (#40 → branch 1) and `feat/recurring-and-payment-reliability` (#41 → branch 2);
+- pushed without force;
+- not merged.
+
+**Method.**
+- Each branch was built in a separate worktree by a script that writes, per file, either the base version, the whole session-83 version, or chosen hunks of it, with small exact edits.
+- A file keeps the nearest earlier branch's version until its own branch.
+- The original working tree was not touched. Its full state is kept in the local ref `refs/backup/session84-pre-split`, which is not pushed.
+
+**Deviations from the plan, and why**
+- **Branch 1 starts with a merge of `origin/main`** (`1f88302`). It brings only `scripts/verify/member-removal-concurrency.mjs` (PR #37), which is byte-identical to the working copy.
+- **Moved to branch 1:**
+  - `apps/web/lib/pdf/brand.ts`: the `invariant-allow` for its SVG `toFixed`;
+  - `MoneyPanel.tsx` hunk 1: the `eslint-disable` for its mount-time refresh.
+
+  Both fix code from branch 1's own brand commits. Without them, branch 1 fails invariants and lint.
+- **`CollectionView.tsx` and `ContributeForm.tsx` have no branch-1 hunks.** Their restyle sits on the same lines as the fundraiser, stock and date-window changes, so it ships in branch 2.
+- **Branch 1 whole:** `FinancialOverview.tsx` and `overview-parts.tsx`, which are pure styling.
+- **Split 1/2 by hunk:** `CollectionsClient.tsx`, `c/[slug]/page.tsx`, `[communitySlug]/page.tsx` and `globals.css`. In branch 1:
+  - the plain `Link` card stays;
+  - plain-text descriptions stay;
+  - no rich-editor CSS.
+- **`CollectionDetailClient.tsx` is split 1/2/3.**
+- **Hunk-split 2/3**, because they contain branch-2 hunks:
+  - the owner `page.tsx`, `SettingsPanel`, `continue/page.tsx` and `preview/page.tsx`;
+  - the public checkout `actions.ts`;
+  - `NewCollectionForm`, `ReviewPanel` and `flows.ts`;
+  - `public-read.ts`, `write.ts`, and validation (+ its test);
+  - `db/payments.ts`: hunk 3, `setContributionDisplayChoice`, goes to branch 2;
+  - the worker `index.ts` and `collection-opening.ts` (+ its test);
+  - pgTAP 01 and 02;
+  - `itest.mjs`: its scheduled-opening grant goes to branch 2;
+  - `contributor.spec` and `collection-types.spec`;
+  - `checkout-fundraiser-and-stock.test.ts`: the "provider refused" `describe` is branch 3.
+- **Branch 2 whole:**
+  - the public `[collectionSlug]/page.tsx`;
+  - `readiness.ts` (+ its test);
+  - `numeric-input.ts`.
+- **Branch 3 whole:**
+  - `lib/status-display.*` (only the `period` map changed);
+  - db `types`, db `index` and domain `index`;
+  - `flows.test`.
+- **Assigned to branch 3 (d):** the two integration tests the plan did not list, `notification-communication-policy` and `payments-orchestrator`.
+- **Intermediate code that keeps the earlier behaviour** until the later branch replaces it:
+  - branch 2's public "Due" row;
+  - branch 2's worker opening tick (scheduled collections only);
+  - branch 1's AppShell pre-fix commit, before `7b0af0f` adds `z-40`.
+- **Branch 3 commit (c) also carries** the public checkout `actions.ts` and `lib/payments/in-progress-message.ts` (+ its test). Commit (c) alone failed tsc on the packages' new `under_review` outcome.
+- **The lockfile was regenerated** with `npm install` on branch 2, starting from branch 1's lockfile, and not copied. It resolved four newer patch versions:
+  - `fast-equals` 5.4.7;
+  - `prosemirror-history` 1.5.3;
+  - `prosemirror-transform` 1.12.8;
+  - `prosemirror-view` 1.44.1.
+- **`tests/e2e/mobile/mobile-wizard.spec.ts` hunk 1 belongs to branch 1** (it opens the wizard from the bottom tab bar). It was first committed with branch 2; CI on #39 caught it. Fixed by `cef2dbd`, then merged down without content change (`bcc55f8`, `e4d4ae0`).
+- **One test literal changed:** the `sk_live_` placeholder in `apps/worker/test/payment-sweep.test.ts` now uses `main`'s `sk_live_stub_` form, because GitHub push protection refused the zero-filled key. Its meaning is unchanged.
+
+**Commits**
+
+| Branch | Commits after its base |
+|---|---|
+| 1 | `5ccbbbd`…`d193c35` (5, earlier brand work), `1f88302` merge, `00cd96b` `feat(web)`, `7b0af0f` `fix(web)`, `d3e8305` `test(e2e)`, `cef2dbd` `test(e2e)` (mobile wizard) |
+| 2 | `4291268` `feat(db)`, `c5c7b82` `feat(collections)`, `4838874` `test(e2e)`, `bcc55f8` merge of branch 1 |
+| 3 | `959efb9` `feat(db)` (a), `eed46d5` `feat(db)` (b), `f65facf` `feat(payments)` (c), `b13ea9c` `feat(worker)` (d), `9402509` `feat(web)` (e), `c7b8379` `test(e2e)` (f), `e4d4ae0` merge of branch 2, then the session-84 docs commit |
+
+The validation results are in the status document's Session 84 report.
