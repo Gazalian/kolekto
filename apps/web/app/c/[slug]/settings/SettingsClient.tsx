@@ -48,17 +48,19 @@ export function SettingsClient(props: Props) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-[var(--color-text)]">Settings</h1>
+      <h1 className="text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">Settings</h1>
 
-      <div className="flex gap-1 border-b border-[var(--color-border)]">
+      <div className="k-scroll-x flex gap-1 self-start overflow-x-auto rounded-[var(--radius-pill)] bg-[var(--color-surface-sunken)] p-1">
         {tabs.map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={
-              "border-b-2 px-3 py-2 text-sm font-medium capitalize " +
-              (tab === t ? "border-[var(--color-primary)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)]")
+              "inline-flex h-10 shrink-0 items-center rounded-[var(--radius-pill)] px-4 text-sm capitalize transition-colors focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] " +
+              (tab === t
+                ? "bg-[var(--color-primary)] font-bold text-[var(--color-primary-fg)] shadow-[var(--shadow-sm)]"
+                : "font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-surface)] hover:text-[var(--color-text)]")
             }
           >
             {t}

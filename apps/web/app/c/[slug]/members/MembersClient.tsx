@@ -14,6 +14,7 @@ import {
   Dialog,
   EmptyState,
   Illustration,
+  PageHeader,
   SelectField,
   Table,
   Tbody,
@@ -136,12 +137,21 @@ export function MembersClient({
   }, [rows, definitions]);
 
   const groupName = (id: string) => groups.find((group) => group.id === id)?.name ?? "";
+  const activeCount = roster.filter((row) => row.member.status !== "archived").length;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-[var(--color-text)]">Members</h1>
-        <div className="flex flex-wrap gap-2">
+      <PageHeader
+        eyebrow="Your people"
+        title="Members"
+        meta={
+          <span className="font-mono text-xs uppercase tracking-[0.08em]">
+            {activeCount.toLocaleString()} active{pending.length > 0 ? ` · ${pending.length} waiting` : ""}
+            {groups.length > 0 ? ` · ${groups.length} ${groups.length === 1 ? "group" : "groups"}` : ""}
+          </span>
+        }
+        actions={
+        <>
           {canConfigure && (
             <Button variant="secondary" onClick={() => setGroupsOpen(true)}>
               <Users className="h-4 w-4" aria-hidden="true" /> Groups
@@ -167,14 +177,18 @@ export function MembersClient({
               <Plus className="h-4 w-4" aria-hidden="true" /> Add member
             </Button>
           )}
-        </div>
-      </div>
+        </>
+        }
+      />
 
       {error && <Banner tone="danger">{error}</Banner>}
 
       {pending.length > 0 && canApprove && (
         <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold text-[var(--color-text)]">Pending approval ({pending.length})</h2>
+          <h2 className="flex items-center gap-2 text-[17px] font-bold tracking-[-0.015em] text-[var(--color-text)]">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--color-accent)]" />
+            Pending approval ({pending.length})
+          </h2>
           <div className="flex flex-col gap-2">
             {pending.map((row) => (
               <PendingRow key={row.member.id} slug={slug} row={row} />
@@ -183,7 +197,7 @@ export function MembersClient({
         </section>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-[2fr_1fr_auto] sm:items-end">
+      <div className="grid gap-3 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 shadow-[var(--shadow-sm)] sm:grid-cols-[2fr_1fr_auto] sm:items-end sm:p-4">
         <TextField
           label="Search"
           placeholder={`Search by name, member ID${primary ? `, ${primary.label.toLowerCase()}` : ""} or phone`}
@@ -234,14 +248,20 @@ export function MembersClient({
             {filtered.map((row) => (
               <Tr key={row.member.id}>
                 <Td data-label="Member ID">
-                  <span className="font-mono text-xs text-[var(--color-text)]">{row.member.member_code ?? "—"}</span>
+                  <span className="rounded-[var(--radius-sm)] bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--color-text)]">{row.member.member_code ?? "—"}</span>
                 </Td>
                 <Td data-label="Name">
                   <Link
                     href={`/c/${slug}/members/${row.member.id}`}
-                    className="font-medium text-[var(--color-primary)] hover:underline"
+                    className="group inline-flex items-center gap-2.5 font-bold text-[var(--color-text)] hover:text-[var(--color-primary)]"
                   >
-                    {row.member.full_name}
+                    <span
+                      aria-hidden="true"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-success-bg)] text-[11px] font-extrabold text-[var(--color-primary-strong)]"
+                    >
+                      {initials(row.member.full_name)}
+                    </span>
+                    <span className="group-hover:underline">{row.member.full_name}</span>
                   </Link>
                 </Td>
                 {primary && <Td data-label={primary.label}>{row.attributes[primary.key] ?? "—"}</Td>}
@@ -717,4 +737,10 @@ function InviteLinksSection({ slug, inviteLinks }: { slug: string; inviteLinks: 
       </Table>
     </section>
   );
+}
+
+/** Up to two initials for the avatar beside a member's name. Decorative. */
+function initials(name: string): string {
+  const parts = name.trim().split(/s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")).toUpperCase();
 }

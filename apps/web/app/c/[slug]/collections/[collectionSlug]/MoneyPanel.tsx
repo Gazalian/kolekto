@@ -417,6 +417,9 @@ export function WithdrawalCodeEntry({
   }, [withdrawalId]);
 
   useEffect(() => {
+    // Load the code status on mount. `refresh` only setStates after an await
+    // (the server action), so this does not cascade synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
   const { phase, canEnterCode, keepPolling } = withdrawalCodePhase(otp, now);

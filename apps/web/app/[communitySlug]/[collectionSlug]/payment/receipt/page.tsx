@@ -34,7 +34,8 @@ export default async function PaymentReceiptPage({
   if (!receipt) notFound();
 
   return (
-    <main className="flex min-h-svh flex-col items-center justify-start bg-[var(--color-bg)] px-4 pt-16 pb-12 sm:pt-24">
+    <main className="relative isolate flex min-h-svh flex-col items-center justify-start bg-[var(--color-bg)] px-4 pt-16 pb-12 sm:pt-24">
+      <div aria-hidden="true" className="k-ink-pattern absolute inset-x-0 top-0 -z-10 h-56 bg-[var(--color-ink)] sm:h-72" />
       <div className="w-full max-w-md">
         <ReceiptView receipt={formatReceipt(receipt)} pdfHref={receiptPdfPath(communitySlug, collectionSlug, receipt.reference)} />
         <p className="mt-8 text-center text-xs text-[var(--color-text-faint)]">

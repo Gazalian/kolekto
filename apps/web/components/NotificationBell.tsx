@@ -1,7 +1,6 @@
 "use client";
 
-import { cn } from "@kolekto/ui";
-import { Bell } from "lucide-react";
+import { BellIcon, cn } from "@kolekto/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { computePanelCoords, type PanelCoords } from "../lib/notification-panel-placement.ts";
 import { useNotifications } from "./NotificationProvider.tsx";
@@ -96,7 +95,7 @@ export function NotificationBell() {
           open && "bg-[var(--color-bg)] text-[var(--color-text)]",
         )}
       >
-        <Bell className="h-4.5 w-4.5" aria-hidden="true" />
+        <BellIcon active={open} className="h-5 w-5" />
         {unreadCount > 0 && (
           <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-danger)] px-1 text-[10px] font-bold text-white">
             {unreadCount > 99 ? "99+" : unreadCount}

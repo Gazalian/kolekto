@@ -39,7 +39,7 @@ export default async function VerificationPage({ params }: { params: Promise<{ s
         <Link href={`/c/${slug}`} className="text-xs font-medium text-[var(--color-text-muted)] hover:underline">
           ← Overview
         </Link>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[var(--color-text)]">Community verification</h1>
+        <h1 className="mt-2 text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">Community verification</h1>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
           Verification confirms that {c.name} is a real group run by the people who say they run it. It is separate
           from each officer&apos;s personal verification.

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Collection } from "@kolekto/db";
-import { Badge, EmptyState, Illustration, TextField } from "@kolekto/ui";
+import { Badge, buttonClasses, EmptyState, Illustration, PageHeader, TextField } from "@kolekto/ui";
 import { Gift, Plus } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -27,10 +27,7 @@ type FilterKey = (typeof FILTERS)[number]["key"];
 /** The Button component renders a <button>; a navigation needs an anchor, so this carries the same visual weight without pretending to be one. */
 function PrimaryLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <Link
-      href={href}
-      className="inline-flex h-10 items-center justify-center gap-2 rounded-[var(--radius-md)] border border-transparent bg-[var(--color-primary)] px-4 text-sm font-medium text-[var(--color-primary-fg)] transition-colors hover:bg-[var(--color-primary-strong)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
-    >
+    <Link href={href} className={buttonClasses()}>
       {children}
     </Link>
   );
@@ -76,42 +73,59 @@ export function CollectionsClient({
   }, [collections, filter, query]);
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-[var(--color-text)]">Collections</h1>
-        {canCreate && (
-          <PrimaryLink href={`/c/${slug}/collections/new`}>
-            <Plus className="h-4 w-4" aria-hidden="true" /> New collection
-          </PrimaryLink>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <PageHeader
+        eyebrow="Collections"
+        title="Collections"
+        description="Every collection keeps its own record and its own balance."
+        actions={
+          canCreate ? (
+            <PrimaryLink href={`/c/${slug}/collections/new`}>
+              <Plus className="h-4 w-4" aria-hidden="true" /> New collection
+            </PrimaryLink>
+          ) : undefined
+        }
+      />
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div className="k-scroll-x -mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
+          <div className="flex w-max gap-1 rounded-[var(--radius-pill)] border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-sm)]">
+            {FILTERS.map((option) => {
+              const count = collections.filter((c) => matchesFilter(c, option.key)).length;
+              const on = filter === option.key;
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  onClick={() => setFilter(option.key)}
+                  aria-pressed={on}
+                  className={
+                    "inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-pill)] px-3.5 text-sm font-semibold transition-colors duration-[var(--duration-fast)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] " +
+                    (on
+                      ? "bg-[var(--color-primary)] text-[var(--color-primary-fg)] shadow-[var(--shadow-sm)]"
+                      : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]")
+                  }
+                >
+                  {option.label}
+                  <span aria-hidden="true" className={"font-mono text-[11px] " + (on ? "text-[var(--color-primary-fg)] opacity-80" : "text-[var(--color-text-faint)]")}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {collections.length > 0 && (
+          <div className="w-full lg:max-w-xs">
+            <TextField
+              label="Search"
+              placeholder="Search collections by name"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
         )}
       </div>
-
-      <div className="flex flex-wrap gap-2">
-        {FILTERS.map((option) => (
-          <button
-            key={option.key}
-            type="button"
-            onClick={() => setFilter(option.key)}
-            aria-pressed={filter === option.key}
-            className={
-              filter === option.key
-                ? "rounded-[var(--radius-chip,9999px)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-fg)]"
-                : "rounded-[var(--radius-chip,9999px)] border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-            }
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-
-      {collections.length > 0 && (
-        <TextField
-          label="Search"
-          placeholder="Search collections by name"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      )}
 
       {visible.length === 0 ? (
         <EmptyState
@@ -155,7 +169,7 @@ export function CollectionsClient({
               {collection.status === "draft" && canCreate && (
                 <Link
                   href={`/c/${slug}/collections/${collection.slug}/continue`}
-                  className="mt-1 inline-block text-xs font-medium text-[var(--color-primary)] hover:underline"
+                  className="inline-flex items-center gap-1 self-start rounded-[var(--radius-pill)] bg-[var(--color-accent-bg)] px-3 py-1.5 text-xs font-bold text-[var(--color-accent-text)] hover:underline"
                 >
                   Continue setting this up →
                 </Link>

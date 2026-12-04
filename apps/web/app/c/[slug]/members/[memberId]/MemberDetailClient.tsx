@@ -76,7 +76,7 @@ export function MemberDetailClient({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold text-[var(--color-text)]">{member.full_name}</h1>
+            <h1 className="text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">{member.full_name}</h1>
             <StatusBadge domain="member" value={isArchived ? "archived" : member.status} />
           </div>
 

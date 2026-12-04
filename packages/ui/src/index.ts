@@ -11,3 +11,6 @@ export * from "./components/Progress.tsx";
 export * from "./components/Tabs.tsx";
 export * from "./components/Logo.tsx";
 export * from "./components/Illustration.tsx";
+export * from "./components/Signature.tsx";
+export * from "./components/Art.tsx";
+export * from "./components/NavIcons.tsx";

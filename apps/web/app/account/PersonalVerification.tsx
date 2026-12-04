@@ -1,7 +1,8 @@
 import type { MyIdentitySummary, SavedBankAccount } from "@kolekto/db";
 import { Badge } from "@kolekto/ui";
-import { CheckCircle2, Circle, Clock, Lock } from "lucide-react";
+import { CheckCircle2, Circle, Clock, Lock, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
+import { SectionHeader } from "./SectionHeader.tsx";
 import { identityLevelView } from "../../lib/community-display.ts";
 import { StatusBadge } from "../../components/StatusBadge.tsx";
 
@@ -29,18 +30,20 @@ export function PersonalVerification({
   const reviewing = accounts?.some((a) => a.status === "needs_review") ?? false;
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="verification-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="verification-heading" className="text-base font-semibold text-[var(--color-text)]">
-          Personal verification
-        </h2>
-        <Badge tone={level.tone}>{level.label}</Badge>
-      </div>
-      <p className="text-sm text-[var(--color-text-muted)]">
-        This is about you as a person, across every community. It is separate from any community&apos;s own verification,
-        and your details are never shown to other officers or members.
-      </p>
-      <ol className="divide-y divide-[var(--color-border)] rounded-[var(--radius-md)] border border-[var(--color-border)]">
+    <section className="flex flex-col gap-5" aria-labelledby="verification-heading">
+      <SectionHeader
+        id="verification-heading"
+        icon={<ShieldCheck />}
+        title="Personal verification"
+        aside={<Badge tone={level.tone}>{level.label}</Badge>}
+        description={
+          <>
+            This is about you as a person, across every community. It is separate from any community&apos;s own
+            verification, and your details are never shown to other officers or members.
+          </>
+        }
+      />
+      <ol className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-sunken)]/40">
         <Step
           state={identity?.emailConfirmed ? "done" : "todo"}
           title="Email address confirmed"

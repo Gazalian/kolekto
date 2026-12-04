@@ -37,7 +37,7 @@ export function drawKolektoMark(page: PDFPage, x: number, top: number, size: num
   const path = (points: Array<[number, number]>) =>
     points.map(([px, py], i) => {
       const [mx, my] = map(px, py);
-      return `${i === 0 ? "M" : "L"}${mx.toFixed(2)} ${my.toFixed(2)}`;
+      return `${i === 0 ? "M" : "L"}${mx.toFixed(2)} ${my.toFixed(2)}`; // invariant-allow: SVG path coordinates for the logo mark, not money
     }).join("");
   const stroke = { x, y: top, scale: s, borderWidth: 16 * k, borderLineCap: LineCapStyle.Round };
   page.drawSvgPath(path([[64, 28], [34, 58], [70, 94]]), { ...stroke, borderColor: PDF_BRAND.white });

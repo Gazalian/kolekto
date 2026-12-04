@@ -126,7 +126,11 @@ def gather(bg, fg, accent, cell=120, mark=72, n=4, gold_cells=((1, 2), (3, 0))):
 write("pattern/gather-emerald.svg", gather(EM, "rgba(255,255,255,0.09)", GOLD))
 write("pattern/gather-evergreen.svg", gather(EG, "rgba(52,211,153,0.10)", GOLD))
 write("pattern/gather-cream.svg", gather(P["cream"], P["mist"], GOLD))
+# Light feature panels (--color-ink in light mode): mint ground, softened gold.
+write("pattern/gather-mint.svg", gather("#F0F7F3", "#DDEEE5", "#EFC877"))
 write("pattern/gather-night.svg", gather(P["night"], "rgba(52,211,153,0.07)", "#F0B65A"))
+# Dark-mode feature panels: same marks on the dark --color-ink ground.
+write("pattern/gather-ink-night.svg", gather("#0F2E22", "rgba(52,211,153,0.07)", "#F0B65A"))
 
 # Email header (2x retina; shown at 240px) --------------------------------------
 W, H, T = 480, 112, 64

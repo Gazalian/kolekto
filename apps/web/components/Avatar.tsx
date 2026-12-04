@@ -35,7 +35,7 @@ export function Avatar({
   return (
     <span
       aria-hidden="true"
-      className={`${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-full font-semibold`}
+      className={`k-avatar ${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-full font-semibold`}
     >
       {initials(name)}
     </span>
@@ -67,7 +67,7 @@ export function CommunityAvatar({ name, className = "h-10 w-10 text-sm" }: { nam
   return (
     <span
       aria-hidden="true"
-      className={`${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-[var(--radius-md)] font-bold`}
+      className={`k-avatar ${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-[var(--radius-md)] font-bold`}
     >
       {initials(name)}
     </span>

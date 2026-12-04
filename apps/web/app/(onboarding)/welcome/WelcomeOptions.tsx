@@ -27,11 +27,11 @@ export function WelcomeOptions() {
         type="button"
         disabled={!!loading}
         onClick={() => void handleAction(startCollectionAction, "collection")}
-        className="flex items-center gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+        className="k-lift group flex items-center gap-4 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-left shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--color-primary)] sm:p-5 disabled:opacity-60 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
       >
-        <Illustration name="welcome-collection" width={64} className="shrink-0" />
+        <span className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-[22px] bg-[var(--color-accent-bg)]"><Illustration name="welcome-collection" width={60} /></span>
         <div>
-          <p className="font-semibold text-[var(--color-text)]">Create a collection</p>
+          <p className="text-[17px] font-extrabold tracking-[-0.02em] text-[var(--color-text)]">Create a collection</p>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
             Collect money from your class, event, association, fundraiser or group.
           </p>
@@ -42,13 +42,13 @@ export function WelcomeOptions() {
       <Link
         href="/setup/type"
         className={
-          "flex items-center gap-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4 text-left transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]" +
+          "k-lift group flex items-center gap-4 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-left shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--color-primary)] sm:p-5 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]" +
           (loading ? " pointer-events-none opacity-60" : "")
         }
       >
-        <Illustration name="welcome-community" width={64} className="shrink-0" />
+        <span className="k-ink-pattern flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-[22px] bg-[var(--color-ink)]"><span className="rounded-[16px] bg-[var(--color-surface)] p-1"><Illustration name="welcome-community" width={48} /></span></span>
         <div>
-          <p className="font-semibold text-[var(--color-text)]">Set up a community</p>
+          <p className="text-[17px] font-extrabold tracking-[-0.02em] text-[var(--color-text)]">Set up a community</p>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
             Manage members, groups, officers and multiple collections.
           </p>

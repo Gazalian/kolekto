@@ -19,7 +19,7 @@
 
 :root {
   /* Surfaces */
-  --color-bg: #faf7f2;               /* shea cream */
+  --color-bg: #fcfbf8;               /* light shea cream */
   --color-surface: #ffffff;          /* cards on cream */
   --color-surface-raised: #ffffff;   /* dialogs, menus (with shadow) */
   --color-surface-hover: #f4f0e8;    /* row and option-card hover */
@@ -77,6 +77,18 @@
 
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
 
+  /* Feature panels (vault card, hero bands, covers): a pale mint ground with
+     evergreen text, so every screen stays light. on-ink 9.13:1 and
+     on-ink-muted 5.95:1 on --color-ink; 8.47:1 and 5.52:1 on ink-raised.
+     Dark mode keeps a dark ground (below). */
+  --color-ink: #f0f7f3;
+  --color-ink-raised: #e3f0e9;
+  --color-ink-line: rgb(15 76 58 / 0.12);
+  --color-on-ink: #0f4c3a;
+  --color-on-ink-muted: #3f6656;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-slow: 420ms;
+
   /* Logo */
   --k-mark-tile: #047857;
   --k-wordmark: #0f4c3a;           /* evergreen */
@@ -100,67 +112,69 @@
   --illo-infobg: #e4eef6;
   --illo-danger: #b42318;
   --illo-dangerbg: #fde8e6;
+
+  /* Balance tones: each kind of money has its own ground, ink and art colours
+     (components/Art.tsx). Text pairs measured: fg on bg 7.65–9.01:1, muted on
+     bg 5.34–6.04:1. Never the only signal: every tile also has a label. */
+  --bal-available-bg: #dcf2e8;
+  --bal-available-fg: #0f4c3a;
+  --bal-available-muted: #2f6b55;
+  --bal-available-art: #047857;
+  --bal-available-soft: #b4e3cd;
+  --bal-settling-bg: #fbefd5;
+  --bal-settling-fg: #6b4208;
+  --bal-settling-muted: #80540f;
+  --bal-settling-art: #c98612;
+  --bal-settling-soft: #f3d79c;
+  --bal-transit-bg: #e4eef6;
+  --bal-transit-fg: #17476b;
+  --bal-transit-muted: #2d5d80;
+  --bal-transit-art: #2b74ab;
+  --bal-transit-soft: #bcd5ea;
+  --bal-withdrawn-bg: #ece8f8;
+  --bal-withdrawn-fg: #3f3278;
+  --bal-withdrawn-muted: #5a4c93;
+  --bal-withdrawn-art: #6a55b8;
+  --bal-withdrawn-soft: #d2c9f0;
+
+  /* Collection type grounds (cover art): one colour family per purpose. */
+  --cat-dues-bg: #dcf2e8;
+  --cat-dues-art: #047857;
+  --cat-dues-soft: #b4e3cd;
+  --cat-contribution-bg: #fbefd5;
+  --cat-contribution-art: #c98612;
+  --cat-contribution-soft: #f3d79c;
+  --cat-event-bg: #ece8f8;
+  --cat-event-art: #6a55b8;
+  --cat-event-soft: #d2c9f0;
+  --cat-fundraiser-bg: #fce7ec;
+  --cat-fundraiser-art: #c2416b;
+  --cat-fundraiser-soft: #f5c3d1;
+  --cat-items-bg: #e4eef6;
+  --cat-items-art: #2b74ab;
+  --cat-items-soft: #bcd5ea;
+  --cat-other-bg: #f1eee8;
+  --cat-other-art: #0f4c3a;
+  --cat-other-soft: #ddd6c8;
+  --cat-gold: #e5a230;
+  --cat-paper: #ffffff;
+
+  /* Workspace sidebar: evergreen in light mode (8.66:1 cream on it, muted 6.19:1). */
+  --sidebar-bg: #0f4c3a;
+  --sidebar-fg: #f3efe7;
+  --sidebar-muted: #b5d3c5;
+  --sidebar-line: rgb(255 255 255 / 0.12);
+  --sidebar-hover: rgb(255 255 255 / 0.08);
+  --sidebar-chip: rgb(255 255 255 / 0.07);
+  --sidebar-active-bg: #f3efe7;
+  --sidebar-active-fg: #0f4c3a;
+  --sidebar-active-icon: #047857;
+  --sidebar-marker: #e5a230;
 }
 
-/* Dark mode is written twice on purpose: once for the OS preference, once for
-   an explicit [data-theme="dark"]. Keep the two blocks identical. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --color-bg: #0b1a15;             /* night forest */
-    --color-surface: #12241d;
-    --color-surface-raised: #183028;
-    --color-surface-hover: #1b342b;
-    --color-surface-sunken: #1b2c25;
-    --color-border: #24392f;
-    --color-border-strong: #5a7664;
-    --color-text: #f3efe7;
-    --color-text-muted: #9aa6a0;
-    --color-text-faint: #84918a;
-    --color-primary: #34d399;        /* emerald light */
-    --color-primary-strong: #6ee7b7;
-    --color-primary-fg: #0b1a15;
-    --color-accent: #f0b65a;
-    --color-accent-fg: #0b1a15;
-    --color-accent-bg: #2e2210;
-    --color-accent-text: #f0b65a;
-    --color-accent-line: #f0b65a;
-    --color-success: #34d399;
-    --color-success-bg: #0f2e22;
-    --color-success-text: #34d399;
-    --color-warning: #f59e5b;
-    --color-warning-bg: #33200f;
-    --color-warning-text: #f59e5b;
-    --color-danger: #f87171;
-    --color-danger-bg: #361615;
-    --color-danger-text: #f87171;
-    --color-info: #7db7e8;
-    --color-info-bg: #12263a;
-    --color-info-text: #7db7e8;
-    --shadow-sm: 0 0 0 1px rgb(0 0 0 / 0.25);
-    --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
-    --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.45);
-    --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
-    --k-wordmark: #f3efe7;
-    --illo-emerald: #34d399;
-    --illo-evergreen: #6ee7b7;
-    --illo-gold: #f0b65a;
-    --illo-golddark: #f0b65a;
-    --illo-cream: #12241d;
-    --illo-ink: #f3efe7;
-    --illo-mist: #0f2e22;
-    --illo-honey: #2e2210;
-    --illo-stone: #9aa6a0;
-    --illo-stonelight: #3e5a4d;
-    --illo-white: #183028;
-    --illo-warmline: #2c463a;
-    --illo-warning: #f59e5b;
-    --illo-warningbg: #33200f;
-    --illo-info: #7db7e8;
-    --illo-infobg: #12263a;
-    --illo-danger: #f87171;
-    --illo-dangerbg: #361615;
-  }
-}
+/* Light is the default for everyone. Dark applies only when the person turns it
+   on (components/ThemeToggle.tsx sets data-theme="dark" on <html>); the
+   device's own setting is deliberately not followed. */
 
 :root[data-theme="dark"] {
   --color-bg: #0b1a15;
@@ -197,6 +211,11 @@
   --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.45);
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
+  --color-ink: #0f2e22;
+  --color-ink-raised: #15392b;
+  --color-ink-line: rgb(255 255 255 / 0.10);
+  --color-on-ink: #f3efe7;
+  --color-on-ink-muted: #a8c4b7;
   --k-wordmark: #f3efe7;
   --illo-emerald: #34d399;
   --illo-evergreen: #6ee7b7;
@@ -216,11 +235,63 @@
   --illo-infobg: #12263a;
   --illo-danger: #f87171;
   --illo-dangerbg: #361615;
+
+  --bal-available-bg: #12352a;
+  --bal-available-fg: #a7f3d0;
+  --bal-available-muted: #7cc9a8;
+  --bal-available-art: #34d399;
+  --bal-available-soft: #1d4a3a;
+  --bal-settling-bg: #33280f;
+  --bal-settling-fg: #f8d48a;
+  --bal-settling-muted: #d9b56e;
+  --bal-settling-art: #f0b65a;
+  --bal-settling-soft: #4a3a17;
+  --bal-transit-bg: #142a3d;
+  --bal-transit-fg: #b3d8f5;
+  --bal-transit-muted: #8ab5d6;
+  --bal-transit-art: #7db7e8;
+  --bal-transit-soft: #1f3c55;
+  --bal-withdrawn-bg: #251f3d;
+  --bal-withdrawn-fg: #d4caf7;
+  --bal-withdrawn-muted: #ad9fe0;
+  --bal-withdrawn-art: #a996ec;
+  --bal-withdrawn-soft: #362d57;
+  --cat-dues-bg: #12352a;
+  --cat-dues-art: #34d399;
+  --cat-dues-soft: #1d4a3a;
+  --cat-contribution-bg: #33280f;
+  --cat-contribution-art: #f0b65a;
+  --cat-contribution-soft: #4a3a17;
+  --cat-event-bg: #251f3d;
+  --cat-event-art: #a996ec;
+  --cat-event-soft: #362d57;
+  --cat-fundraiser-bg: #3a1823;
+  --cat-fundraiser-art: #f28aa8;
+  --cat-fundraiser-soft: #552434;
+  --cat-items-bg: #142a3d;
+  --cat-items-art: #7db7e8;
+  --cat-items-soft: #1f3c55;
+  --cat-other-bg: #1b2c25;
+  --cat-other-art: #6ee7b7;
+  --cat-other-soft: #2c463a;
+  --cat-gold: #f0b65a;
+  --cat-paper: #183028;
+  --sidebar-bg: #12241d;
+  --sidebar-fg: #f3efe7;
+  --sidebar-muted: #9aa6a0;
+  --sidebar-line: #24392f;
+  --sidebar-hover: #1b342b;
+  --sidebar-chip: #0b1a15;
+  --sidebar-active-bg: #0f2e22;
+  --sidebar-active-fg: #6ee7b7;
+  --sidebar-active-icon: #34d399;
+  --sidebar-marker: #34d399;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-fast: 0ms;
     --duration-base: 0ms;
+    --duration-slow: 0ms;
   }
 }

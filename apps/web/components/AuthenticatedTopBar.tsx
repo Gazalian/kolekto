@@ -30,7 +30,7 @@ export function AuthenticatedTopBar({
 }) {
   return (
     <NotificationProvider>
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 sm:px-6">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_86%,transparent)] px-4 py-3 backdrop-blur-md sm:px-6">
         <Link
           href="/communities"
           className="rounded-[var(--radius-sm)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"

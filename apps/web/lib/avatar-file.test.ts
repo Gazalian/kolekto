@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { avatarExtensionFor } from "./avatar-file.ts";
+import { avatarExtensionFor, avatarSquareCrop, AVATAR_MAX_BYTES, AVATAR_UPLOAD_MAX_BYTES } from "./avatar-file.ts";
+
+describe("avatarSquareCrop", () => {
+  it("cuts the centred square from a portrait phone photo and scales it down to 512", () => {
+    expect(avatarSquareCrop(3024, 4032)).toEqual({ sx: 0, sy: 504, side: 3024, output: 512 });
+  });
+
+  it("cuts the centred square from a landscape photo", () => {
+    expect(avatarSquareCrop(1920, 1080)).toEqual({ sx: 420, sy: 0, side: 1080, output: 512 });
+  });
+
+  it("never upscales a small image", () => {
+    expect(avatarSquareCrop(200, 300)).toEqual({ sx: 0, sy: 50, side: 200, output: 200 });
+  });
+});
+
+describe("upload limits", () => {
+  it("keeps the browser's upload under Next's 1 MB Server Action body limit and under the server's own cap", () => {
+    expect(AVATAR_UPLOAD_MAX_BYTES).toBeLessThan(1024 * 1024);
+    expect(AVATAR_UPLOAD_MAX_BYTES).toBeLessThanOrEqual(AVATAR_MAX_BYTES);
+  });
+});
 
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
