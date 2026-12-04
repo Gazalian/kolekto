@@ -93,8 +93,10 @@ export function AppShell({
       <div className="flex min-h-screen">
         {/* Desktop sidebar. `sticky` + `isolate` make it a stacking context, so
             the notification panel (fixed, z-50) is layered with the sidebar as a
-            whole. */}
-        <aside className="k-sidebar sticky top-0 isolate hidden h-screen w-[264px] shrink-0 flex-col overflow-hidden border-r sm:flex">
+            whole. z-40 keeps that whole above the page column, whose animated
+            `k-rise` headers are stacking contexts too and would otherwise cover
+            the part of the panel that extends past the sidebar. */}
+        <aside className="k-sidebar sticky top-0 isolate z-40 hidden h-screen w-[264px] shrink-0 flex-col overflow-hidden border-r sm:flex">
           <div aria-hidden="true" className="k-sidebar-pattern pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-64" />
           <div className="flex items-center justify-between px-5 pb-2 pt-5">
             <Link
