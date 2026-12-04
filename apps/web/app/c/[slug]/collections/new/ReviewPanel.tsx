@@ -12,6 +12,8 @@ import type { TierDraft } from "../TiersEditor.tsx";
 import type { FeeBearerChoice } from "../FeeConfigurator.tsx";
 import type { CodeDraft } from "./NewCollectionForm.tsx";
 import type { Flow } from "./flows.ts";
+import { RichText } from "../../../../../lib/rich-text.tsx";
+import { FramedImage } from "../../../../../components/FramedImage.tsx";
 
 /**
  * The last step, in the shape of the thing being made (§23).
@@ -146,8 +148,7 @@ function EventHeadline({ name, event, cover }: { name: string; event: EventDraft
     <Card>
       <CardBody className="flex flex-col gap-3">
         {cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-56 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-56 w-full" rounded="rounded-[var(--radius-md)]" />
         ) : (
           <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border-strong)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">
             No flyer. An event page without one is a page people scroll past.
@@ -183,8 +184,7 @@ function CampaignHeadline({
     <Card>
       <CardBody className="flex flex-col gap-3">
         {cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-56 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-56 w-full" rounded="rounded-[var(--radius-md)]" />
         )}
         <p className="text-lg font-semibold text-[var(--color-text)]">{name || "Untitled campaign"}</p>
         {target && (
@@ -217,8 +217,7 @@ function CatalogueHeadline({ name, items, cover }: { name: string; items: ItemDr
       <CardBody className="flex flex-col gap-3">
         <p className="text-lg font-semibold text-[var(--color-text)]">{name || "Untitled catalogue"}</p>
         {cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-40 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-40 w-full" rounded="rounded-[var(--radius-md)]" />
         )}
         <ul className="grid gap-2 sm:grid-cols-2">
           {real.map((item, index) => (
@@ -227,12 +226,7 @@ function CatalogueHeadline({ name, items, cover }: { name: string; items: ItemDr
               className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-2"
             >
               {item.imageUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={item.imageUrl}
-                  alt=""
-                  className="h-14 w-14 flex-shrink-0 rounded-[var(--radius-sm)] object-cover"
-                />
+                <FramedImage src={item.imageUrl} className="h-14 w-14 shrink-0" rounded="rounded-[var(--radius-sm)]" backdrop={false} />
               ) : (
                 <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] text-[10px] text-[var(--color-text-muted)]">
                   No photo
@@ -265,8 +259,7 @@ function PackagesHeadline({ name, tiers, cover }: { name: string; tiers: TierDra
       <CardBody className="flex flex-col gap-3">
         <p className="text-lg font-semibold text-[var(--color-text)]">{name || "Untitled collection"}</p>
         {cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-40 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-40 w-full" rounded="rounded-[var(--radius-md)]" />
         )}
         <ul className="flex flex-col gap-2">
           {real.map((tier, index) => (
@@ -276,9 +269,7 @@ function PackagesHeadline({ name, tiers, cover }: { name: string; tiers: TierDra
             >
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-[var(--color-text)]">{tier.name}</span>
-                {tier.description && (
-                  <span className="block text-xs text-[var(--color-text-muted)]">{tier.description}</span>
-                )}
+                <RichText compact source={tier.description} className="text-xs text-[var(--color-text-muted)]" />
                 {tier.codePrefix && (
                   <span className="block font-mono text-xs text-[var(--color-text-muted)]">
                     {tier.codePrefix.toUpperCase()}-0001
@@ -334,8 +325,7 @@ function AmountHeadline({ name, amount, cover }: { name: string; amount: string;
     <Card>
       <CardBody className="flex flex-col gap-2">
         {cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-40 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-40 w-full" rounded="rounded-[var(--radius-md)]" />
         )}
         <p className="text-lg font-semibold text-[var(--color-text)]">{name || "Untitled collection"}</p>
         <p className="text-2xl font-semibold text-[var(--color-text)]">₦{formatAmountDisplay(amount) || "—"}</p>
@@ -365,8 +355,7 @@ function OpenHeadline({
     <Card>
       <CardBody className="flex flex-col gap-2">
         {cover && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" className="max-h-40 w-full rounded-[var(--radius-md)] object-cover" />
+          <FramedImage src={cover} className="h-40 w-full" rounded="rounded-[var(--radius-md)]" />
         )}
         <p className="text-lg font-semibold text-[var(--color-text)]">{name || "Untitled collection"}</p>
         <p className="text-sm text-[var(--color-text)]">

@@ -19,6 +19,8 @@ import {
   countCollectionAudience,
   getCollectionExpectedSummary,
   getCollectionFinancialOverview,
+  getCollectionPublishProblems,
+  type CollectionPublishProblem,
   listCollectionContributors,
   listMyBankAccounts,
 } from "@kolekto/db";
@@ -334,8 +336,29 @@ export default async function CollectionDetailPage({
     }
   }
 
+  // A draft is offered Review and publish only when nothing is missing; the
+  // list comes from the same database function both publish paths refuse
+  // with (20261130100000). Null when it could not be read: the page then
+  // falls back to the publish action, and the database still refuses an
+  // incomplete draft.
+  let publishProblems: CollectionPublishProblem[] | null = null;
+  if (collection.status === "draft" && (hasPermission(access, "collection.draft") || hasPermission(access, "collection.publish"))) {
+    try {
+      publishProblems = await getCollectionPublishProblems(await requireCallerContext(), collection.id);
+    } catch {
+      publishProblems = null;
+    }
+  }
+
+  // A fundraiser's gallery, for its Settings. Officers read it under RLS.
+  const { data: galleryRows } =
+    collection.category === "fundraiser"
+      ? await supabase.from("collection_images").select("url").eq("collection_id", collection.id).order("sort_order")
+      : { data: [] as { url: string }[] };
+
   return (
     <CollectionDetailClient
+      galleryUrls={((galleryRows ?? []) as { url: string }[]).map((row) => row.url)}
       slug={slug}
       communitySlug={c.slug}
       collection={collection}
@@ -386,6 +409,7 @@ export default async function CollectionDetailPage({
       contributorFirstPage={contributorPage.rows}
       contributorTotal={contributorPage.total}
       referencesLocked={referencesLocked}
+      publishProblems={publishProblems}
       permissions={{
         canEdit: hasPermission(access, "collection.draft"),
         canPublish: hasPermission(access, "collection.publish"),

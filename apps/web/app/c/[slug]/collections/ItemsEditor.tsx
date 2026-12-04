@@ -5,6 +5,10 @@ import { ChevronDown, ChevronUp, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { removeItemImageAction, uploadItemImageAction } from "./actions.ts";
 import { AmountField } from "./AmountField.tsx";
+import { IntegerField } from "./IntegerField.tsx";
+import { RichTextField } from "../../../../components/RichTextField.tsx";
+import { QUANTITY_RANGES } from "./numeric-input.ts";
+import { ZoomableImage } from "../../../../components/ImageViewer.tsx";
 
 /**
  * What an item-based collection sells (§31), now with an image per item
@@ -144,29 +148,32 @@ export function ItemsEditor({
                 onValueChange={(price) => update(index, { price })}
               />
             </div>
-            <TextField
+            <RichTextField
               label="Description"
               hint="Optional. What the item is, or what it includes."
+              size="compact"
+              allowHeadings={false}
+              maxLength={500}
               value={item.description ?? ""}
               disabled={disabled}
-              onChange={(event) => update(index, { description: event.target.value })}
+              onChange={(description) => update(index, { description })}
             />
             <div className="grid gap-3 sm:grid-cols-2">
-              <TextField
+              <IntegerField
                 label="How many are available"
                 hint="Optional. Leave empty if there is no limit."
-                inputMode="numeric"
+                range={QUANTITY_RANGES.itemQuantity}
                 value={item.quantityAvailable ?? ""}
                 disabled={disabled}
-                onChange={(event) => update(index, { quantityAvailable: event.target.value })}
+                onValueChange={(value) => update(index, { quantityAvailable: value })}
               />
-              <TextField
+              <IntegerField
                 label="Most one person may take"
                 hint="Optional."
-                inputMode="numeric"
+                range={QUANTITY_RANGES.itemPerOrder}
                 value={item.maxPerOrder ?? ""}
                 disabled={disabled}
-                onChange={(event) => update(index, { maxPerOrder: event.target.value })}
+                onValueChange={(value) => update(index, { maxPerOrder: value })}
               />
             </div>
             {items.length > 1 && !disabled && (
@@ -276,14 +283,12 @@ function ItemImage({
   return (
     <div className="flex items-center gap-3">
       {preview ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={preview}
-          alt=""
-          className="h-16 w-16 flex-shrink-0 rounded-[var(--radius-sm)] border border-[var(--color-border)] object-cover"
-        />
+        // Large enough to check, whole whatever its shape; tap to see it as contributors will.
+        <div className="w-28 shrink-0">
+          <ZoomableImage src={preview} alt="Item photo" className="aspect-square w-28" rounded="rounded-[var(--radius-md)]" />
+        </div>
       ) : (
-        <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] text-[var(--color-text-muted)]">
+        <div className="flex aspect-square w-28 flex-shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] text-[var(--color-text-muted)]">
           <ImagePlus className="h-5 w-5" aria-hidden="true" />
         </div>
       )}

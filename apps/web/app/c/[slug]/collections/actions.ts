@@ -1,6 +1,6 @@
 "use server";
 
-import { fromNaira } from "@kolekto/domain";
+import { closingInstant, fromNaira, isCalendarDate, openingInstant } from "@kolekto/domain";
 import {
   assignObligations,
   cancelObligation,
@@ -12,8 +12,10 @@ import {
   setCollectionAudience,
   setCollectionDraftStep,
   setCollectionFeeMode,
+  setCollectionActivityVisibility,
   setCollectionCover,
   setCollectionEvent,
+  setCollectionGallery,
   setCollectionFields,
   setCollectionItems,
   setCollectionRecurrence,
@@ -27,6 +29,8 @@ import {
   publishCollection,
   sendCollectionPublishReminder,
   countCollectionAudience,
+  getCollectionPublishProblems,
+  type CollectionPublishProblem,
   countCollectionPublishRecipients,
   previewCollectionAnnouncementRecipients,
   announceCollectionUpdate,
@@ -62,6 +66,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { requireCallerContext } from "../../../../lib/caller.ts";
 import { removeCollectionCover, uploadCollectionCover } from "../../../../lib/collection-cover.ts";
+import { uploadGalleryImage } from "../../../../lib/collection-gallery.ts";
 import { removeItemImage, uploadItemImage } from "../../../../lib/item-image.ts";
 import { getCommunityAccess, hasPermission } from "../../../../lib/permissions.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
@@ -93,6 +98,20 @@ function messageFrom(error: unknown, fallback: string): string {
  */
 function toKobo(value: string | undefined): bigint | undefined {
   return value ? fromNaira(value) : undefined;
+}
+
+/**
+ * D-29: opening and closing are Lagos calendar dates. A date-only value is
+ * stored as 00:00 Lagos (opening) or 23:59:59 Lagos (closing) on that day, as
+ * an explicit UTC instant — never left to whatever zone the database session
+ * happens to run in. A date-time from an older caller passes through as it
+ * always did.
+ */
+function openingFor(value: string | undefined): string | undefined {
+  return value && isCalendarDate(value) ? openingInstant(value).toISOString() : value;
+}
+function closingFor(value: string | undefined): string | undefined {
+  return value && isCalendarDate(value) ? closingInstant(value).toISOString() : value;
 }
 
 function revalidateCollection(slug: string, collectionSlug?: string): void {
@@ -144,8 +163,8 @@ export async function createCollectionAction(
       minAmountKobo: toKobo(data.minAmount),
       maxAmountKobo: toKobo(data.maxAmount),
       targetAmountKobo: toKobo(data.targetAmount),
-      startsAt: data.startsAt,
-      deadlineAt: data.deadlineAt,
+      startsAt: openingFor(data.startsAt),
+      deadlineAt: closingFor(data.deadlineAt),
       visibility: data.visibility,
       allowNonMembers: data.allowNonMembers,
       allowAnonymous: data.allowAnonymous,
@@ -212,8 +231,8 @@ export async function updateCollectionAction(
       minAmountKobo: toKobo(data.minAmount),
       maxAmountKobo: toKobo(data.maxAmount),
       targetAmountKobo: toKobo(data.targetAmount),
-      startsAt: data.startsAt,
-      deadlineAt: data.deadlineAt,
+      startsAt: openingFor(data.startsAt),
+      deadlineAt: closingFor(data.deadlineAt),
       visibility: data.visibility,
       allowNonMembers: data.allowNonMembers,
       allowAnonymous: data.allowAnonymous,
@@ -482,12 +501,43 @@ export async function setCollectionFieldsAction(
   return { ok: true };
 }
 
+/**
+ * After a publish was refused as NOT_PUBLISHABLE, the whole list of what is
+ * missing — so the page can name every section and send the host to the
+ * first one, rather than show only the one message the database raised.
+ * Any other refusal (a status conflict, a permission) returns nothing here.
+ */
+async function problemsAfterRefusal(
+  caller: Awaited<ReturnType<typeof requireCallerContext>>,
+  collectionId: string,
+  error: unknown,
+): Promise<{ problems?: CollectionPublishProblem[] }> {
+  if (!(error instanceof DatabaseError) || error.code !== "NOT_PUBLISHABLE") return {};
+  try {
+    return { problems: await getCollectionPublishProblems(caller, collectionId) };
+  } catch {
+    return {};
+  }
+}
+
+/** What a draft still needs before it can be published, for the draft page. Empty = ready. */
+export async function collectionPublishProblemsAction(
+  collectionId: string,
+): Promise<{ problems?: CollectionPublishProblem[]; error?: string }> {
+  const caller = await requireCallerContext();
+  try {
+    return { problems: await getCollectionPublishProblems(caller, collectionId) };
+  } catch (error) {
+    return { error: messageFrom(error, "Could not check whether this collection is ready") };
+  }
+}
+
 /** STM-01: `expected` is what the screen last saw. The database refuses the call if the collection has moved on since. */
 export async function transitionCollectionStatusAction(
   slug: string,
   collectionSlug: string,
   input: unknown,
-): Promise<ActionResult & { status?: string }> {
+): Promise<ActionResult & { status?: string; problems?: CollectionPublishProblem[] }> {
   const parsed = transitionCollectionStatusSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "That change is not available" };
 
@@ -497,7 +547,10 @@ export async function transitionCollectionStatusAction(
     revalidateCollection(slug, collectionSlug);
     return { ok: true, status };
   } catch (error) {
-    return { error: messageFrom(error, "Could not change the collection's status") };
+    return {
+      error: messageFrom(error, "Could not change the collection's status"),
+      ...(await problemsAfterRefusal(caller, parsed.data.collectionId, error)),
+    };
   }
 }
 
@@ -512,7 +565,7 @@ export async function publishCollectionAction(
   slug: string,
   collectionSlug: string,
   input: unknown,
-): Promise<ActionResult & { status?: string }> {
+): Promise<ActionResult & { status?: string; problems?: CollectionPublishProblem[] }> {
   const parsed = publishCollectionSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "That publish choice is not available" };
 
@@ -522,7 +575,10 @@ export async function publishCollectionAction(
     revalidateCollection(slug, collectionSlug);
     return { ok: true, status };
   } catch (error) {
-    return { error: messageFrom(error, "Could not publish the collection") };
+    return {
+      error: messageFrom(error, "Could not publish the collection"),
+      ...(await problemsAfterRefusal(caller, parsed.data.collectionId, error)),
+    };
   }
 }
 
@@ -756,6 +812,96 @@ export async function removeItemImageAction(collectionId: string, url: string): 
 
   const removed = await removeItemImage(permitted.communityId, collectionId, url);
   if (removed.error) return { error: removed.error };
+  return { ok: true };
+}
+
+// ── A fundraiser's gallery (20261201100000) ───────────────────────────────
+//
+// Same shape as the flyer: the browser holds no storage credential,
+// `assertMayEditCollection` is the gate, and `app.set_collection_gallery`
+// accepts only objects in this collection's own folder. Which objects to
+// delete afterwards is decided from what the DATABASE held before the save,
+// never from a list the browser sends.
+
+const GALLERY_MAX = 10;
+
+export async function uploadGalleryImageAction(
+  collectionId: string,
+  formData: FormData,
+): Promise<ActionResult & { url?: string }> {
+  const permitted = await assertMayEditCollection(collectionId);
+  if ("error" in permitted) return { error: permitted.error };
+
+  const file = formData.get("image");
+  if (!(file instanceof File)) return { error: "Choose an image to upload" };
+
+  const uploaded = await uploadGalleryImage(permitted.communityId, collectionId, file);
+  if (uploaded.error || !uploaded.url) return { error: uploaded.error ?? "The image could not be uploaded" };
+  // Not attached yet: the next setCollectionGalleryAction call does that.
+  return { ok: true, url: uploaded.url };
+}
+
+/** The gallery as stored: its rows, or — before any gallery was saved — the cover alone. */
+async function storedGallery(collectionId: string): Promise<string[]> {
+  const supabase = await createClient();
+  const [{ data: rows }, { data: collection }] = await Promise.all([
+    supabase.from("collection_images").select("url").eq("collection_id", collectionId).order("sort_order"),
+    supabase.from("collections").select("cover_image_url").eq("id", collectionId).maybeSingle(),
+  ]);
+  const urls = (rows ?? []).map((row: { url: string }) => row.url);
+  if (urls.length > 0) return urls;
+  const cover = (collection as { cover_image_url: string | null } | null)?.cover_image_url;
+  return cover ? [cover] : [];
+}
+
+export async function setCollectionGalleryAction(
+  slug: string,
+  collectionSlug: string,
+  collectionId: string,
+  urls: string[],
+): Promise<ActionResult & { urls?: string[] }> {
+  if (!Array.isArray(urls) || urls.some((url) => typeof url !== "string")) return { error: "Those images could not be read" };
+  if (urls.length > GALLERY_MAX) return { error: `A campaign can show at most ${GALLERY_MAX} images` };
+
+  const permitted = await assertMayEditCollection(collectionId);
+  if ("error" in permitted) return { error: permitted.error };
+
+  const before = await storedGallery(collectionId);
+  const caller = await requireCallerContext();
+  try {
+    await setCollectionGallery(caller, { collectionId, urls });
+  } catch (error) {
+    return { error: messageFrom(error, "Could not save the images") };
+  }
+
+  // Objects that were in the gallery and no longer are. A failure here leaves
+  // an unreferenced object in storage, never a broken page, so it is logged
+  // rather than reported as a failed save.
+  for (const url of before.filter((url) => !urls.includes(url))) {
+    const removed = await removeCollectionCover(permitted.communityId, collectionId, url);
+    if (removed.error) console.error(JSON.stringify({ msg: "gallery_object_not_removed", collectionId }));
+  }
+
+  revalidateCollection(slug, collectionSlug);
+  return { ok: true, urls };
+}
+
+/** Whether a fundraiser's page lists recent donations. Presentation only. */
+export async function setCollectionActivityVisibilityAction(
+  slug: string,
+  collectionSlug: string,
+  input: { collectionId: string; show: boolean },
+): Promise<ActionResult> {
+  if (typeof input?.collectionId !== "string" || typeof input.show !== "boolean") {
+    return { error: "Say whether to show recent donations" };
+  }
+  const caller = await requireCallerContext();
+  try {
+    await setCollectionActivityVisibility(caller, input);
+  } catch (error) {
+    return { error: messageFrom(error, "Could not save whether to show recent donations") };
+  }
+  revalidateCollection(slug, collectionSlug);
   return { ok: true };
 }
 

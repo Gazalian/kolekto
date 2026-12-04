@@ -7,6 +7,8 @@ import { notFound } from "next/navigation";
 import { describeAmount, formatDate } from "../../lib/collection-display.ts";
 import { communityTypeLabel, initials } from "../../lib/community-display.ts";
 import { avatarTint } from "../../components/Avatar.tsx";
+import { CollectionTicket } from "../../components/CollectionTicket.tsx";
+import { richTextSummary } from "../../lib/rich-text.tsx";
 
 /**
  * The public community page (D-J), at /[communitySlug] beside the existing
@@ -149,8 +151,8 @@ export default async function PublicCommunityPage({ params }: Params) {
             />
           ) : (
             <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {open.map((collection) => (
-                <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} />
+              {open.map((collection, i) => (
+                <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} index={i} />
               ))}
             </ul>
           )}
@@ -160,8 +162,8 @@ export default async function PublicCommunityPage({ params }: Params) {
           <section aria-labelledby="ended-heading" className="flex flex-col gap-4">
             <SectionHeading id="ended-heading" title="Ended" count={ended.length} />
             <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {ended.map((collection) => (
-                <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} />
+              {ended.map((collection, i) => (
+                <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} index={i} />
               ))}
             </ul>
           </section>
@@ -182,48 +184,40 @@ export default async function PublicCommunityPage({ params }: Params) {
   );
 }
 
-function CollectionCard({ communitySlug, collection }: { communitySlug: string; collection: PublicCommunityCollection }) {
-  const state =
-    collection.status === "active" ? null : collection.status === "paused" ? "Paused" : "Ended";
+function CollectionCard({
+  communitySlug,
+  collection,
+  index,
+}: {
+  communitySlug: string;
+  collection: PublicCommunityCollection;
+  index: number;
+}) {
+  const state = collection.status === "active" ? null : collection.status === "paused" ? "Paused" : "Ended";
   const when = collection.event_starts_at ?? collection.deadline_at;
   return (
     <li>
-      <Link
+      <CollectionTicket
         href={`/${communitySlug}/${collection.slug}`}
-        className="flex h-full flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] transition-colors hover:border-[var(--color-border-strong)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-      >
-        {collection.cover_image_url ? (
-          // A flyer from this deployment's collection-covers bucket.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={collection.cover_image_url} alt="" className="h-36 w-full object-cover" />
-        ) : (
-          <div className="k-pattern-cream h-20" aria-hidden="true" />
-        )}
-        <div className="flex flex-1 flex-col gap-1.5 p-4">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="font-semibold text-[var(--color-text)]">{collection.name}</h3>
-            {state && (
-              <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-1.5 py-0.5 text-xs text-[var(--color-text-muted)]">
-                {state}
-              </span>
-            )}
-          </div>
-          {collection.description && (
-            <p className="line-clamp-2 text-sm text-[var(--color-text-muted)]">{collection.description}</p>
-          )}
-          <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-sm">
-            <span className="font-medium text-[var(--color-text)]">
-              {describeAmount({ ...collection, max_amount_kobo: null })}
+        index={index}
+        name={collection.name}
+        category={collection.category}
+        coverUrl={collection.cover_image_url}
+        description={collection.description ? richTextSummary(collection.description) : collection.description}
+        muted={collection.status === "closed"}
+        status={state ? <Badge tone={state === "Paused" ? "warning" : "neutral"}>{state}</Badge> : undefined}
+        amount={describeAmount({ ...collection, max_amount_kobo: null })}
+        stub={
+          when ? (
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+              {collection.event_starts_at ? formatDate(when) : `Until ${formatDate(when)}`}
             </span>
-            {when && (
-              <span className="inline-flex items-center gap-1 text-xs text-[var(--color-text-muted)]">
-                <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-                {collection.event_starts_at ? formatDate(when) : `Until ${formatDate(when)}`}
-              </span>
-            )}
-          </div>
-        </div>
-      </Link>
+          ) : (
+            <span>Open</span>
+          )
+        }
+      />
     </li>
   );
 }

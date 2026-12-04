@@ -106,6 +106,22 @@ describe("createCollectionSchema", () => {
     assert.equal(result.success, false);
   });
 
+  it("accepts date-only opening and closing dates, including a one-day window (D-29)", () => {
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-01", deadlineAt: "2026-12-05" })).success, true);
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-01", deadlineAt: "2026-12-01" })).success, true);
+  });
+
+  it("refuses a closing date before the opening date", () => {
+    const result = createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-05", deadlineAt: "2026-12-01" }));
+    assert.equal(result.success, false);
+    assert.match(result.error!.issues[0]!.message, /on or after the opening date/);
+  });
+
+  it("refuses a date that does not exist", () => {
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ deadlineAt: "2026-02-30" })).success, false);
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ deadlineAt: "not a date" })).success, false);
+  });
+
   it("defaults the fields an organiser should not have to think about", () => {
     const parsed = createCollectionSchema.parse(fixedCollection());
     assert.equal(parsed.paymentPlan, "full_only");

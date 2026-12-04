@@ -4,6 +4,12 @@ import { Button, TextField } from "@kolekto/ui";
 import { normalisePrefix } from "@kolekto/domain";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { AmountField } from "./AmountField.tsx";
+import { IntegerField } from "./IntegerField.tsx";
+import { RichTextField } from "../../../../components/RichTextField.tsx";
+
+/** collection_tiers.description is at most 500 characters (tierSchema). */
+const DESCRIPTION_MAX_LENGTH = 500;
+import { QUANTITY_RANGES } from "./numeric-input.ts";
 
 /**
  * The options a tiered collection offers.
@@ -192,21 +198,25 @@ export function TiersEditor({
                 onValueChange={(price) => update(index, { price })}
               />
             </div>
+            {/* Full width: a description is read as a paragraph, not squeezed beside a number. */}
+            <RichTextField
+              label="Description"
+              hint={`Optional. What this ${lower} includes.`}
+              size="compact"
+              allowHeadings={false}
+              maxLength={DESCRIPTION_MAX_LENGTH}
+              value={tier.description ?? ""}
+              disabled={disabled}
+              onChange={(description) => update(index, { description })}
+            />
             <div className="grid gap-3 sm:grid-cols-2">
-              <TextField
-                label="Description"
-                hint={`Optional. What this ${lower} includes.`}
-                value={tier.description ?? ""}
-                disabled={disabled}
-                onChange={(event) => update(index, { description: event.target.value })}
-              />
-              <TextField
+              <IntegerField
                 label={vocabulary === "ticket" ? "How many exist" : "Limit"}
                 hint={words.limitHint}
-                inputMode="numeric"
+                range={QUANTITY_RANGES.tierQuantity}
                 value={tier.quantityLimit ?? ""}
                 disabled={disabled}
-                onChange={(event) => update(index, { quantityLimit: event.target.value })}
+                onValueChange={(value) => update(index, { quantityLimit: value })}
               />
             </div>
             {/*
@@ -221,13 +231,13 @@ export function TiersEditor({
               more than one of a kind.
             */}
             {vocabulary !== "package" && (
-              <TextField
+              <IntegerField
                 label={words.perOrder}
                 hint={words.perOrderHint}
-                inputMode="numeric"
+                range={QUANTITY_RANGES.tierPerOrder}
                 value={tier.perOrderLimit ?? ""}
                 disabled={disabled}
-                onChange={(event) => update(index, { perOrderLimit: event.target.value })}
+                onValueChange={(value) => update(index, { perOrderLimit: value })}
               />
             )}
             <TextField

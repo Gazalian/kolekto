@@ -17,6 +17,7 @@ import { getCommunityAccess, hasPermission } from "../../../lib/permissions.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { CollectionsPanel, MoneyPanel, RecentActivity, StatGrid, VerificationCard } from "./overview-parts.tsx";
 import { StatusBadge } from "../../../components/StatusBadge.tsx";
+import { richTextSummary } from "../../../lib/rich-text.tsx";
 
 export const metadata = { title: "Overview" };
 
@@ -71,7 +72,7 @@ export default async function CommunityOverviewPage({ params }: { params: Promis
             {c.status !== "active" && <StatusBadge domain="community" value={c.status} />}
           </>
         }
-        description={c.description ? <span className="line-clamp-2">{c.description}</span> : undefined}
+        description={c.description ? <span className="line-clamp-2">{richTextSummary(c.description)}</span> : undefined}
         actions={
           canCreate || canInvite ? (
             <>

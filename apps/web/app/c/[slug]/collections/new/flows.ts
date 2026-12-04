@@ -397,7 +397,7 @@ export const FLOWS: readonly Flow[] = [
         sections: ["goal", "fees"],
         label: "Goal",
         heading: "What are you working toward?",
-        hint: "A target gives people something to get behind. Suggested amounts make giving one tap.",
+        hint: "A target gives people something to get behind. Supporters get one-tap amounts automatically.",
       },
       { kind: "whoWhen", sections: ["audience", "timing"], label: "Who can give", heading: "Who can donate?" },
       EXTRAS_STEP,
