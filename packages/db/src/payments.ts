@@ -76,6 +76,12 @@ export interface CreatePaymentAttemptInput {
    * collections. Never logged, never returned.
    */
   accessToken: string | null;
+  /**
+   * Recurring collections (20261202100000): the member's own open period this
+   * pays, which they chose. Null pays the newest open period. The database
+   * re-checks that the period is open and is this member's to pay.
+   */
+  cycleKey?: string | null;
 }
 
 export interface CreatePaymentAttemptResult {
@@ -118,7 +124,8 @@ export async function createPaymentAttempt(
         ${input.providerCostEstimateKobo.toString()}::bigint,
         ${input.feeBearer}::fee_mode,
         ${input.feeScheduleVersion},
-        ${input.accessToken}::text
+        ${input.accessToken}::text,
+        ${input.cycleKey ?? null}::text
       )
     ` as Promise<CreatePaymentAttemptResult[]>,
   );
@@ -263,32 +270,176 @@ export interface DuePaymentAttempt {
   attempt_id: string;
   reference: string;
   status: PaymentAttemptStatus;
+  /** Past `hold_expires_at` (30 min): an unanswered or abandoned checkout may now be closed. */
+  past_hold: boolean;
   /** Past `check_until` (24 h): a still-pending payment may now be released. */
   past_check_window: boolean;
 }
 
 /**
- * Attempts the sweep should look at: unresolved ones whose stock hold has
- * ended, and captured ones whose T2 has not completed. Read on the owner
- * connection (payment tables force RLS; no client role can read them).
+ * Claims the attempts the sweep should look at now (20261204100000):
+ * unresolved ones whose stock hold has ended, and captured ones whose T2 has
+ * not completed. Each claimed attempt is locked SKIP LOCKED and pushed out by
+ * a bounded backoff before this returns, so two sweeps never take the same
+ * attempt and a slow provider cannot cause a tight retry loop.
  */
-export async function listDuePaymentAttempts(
+export async function claimPaymentAttemptsForReconciliation(
   db: PaymentDb,
   provider: string,
   limit: number,
 ): Promise<DuePaymentAttempt[]> {
   const rows = await call(db, (tx) =>
     tx<DuePaymentAttempt[]>`
-      select a.id as attempt_id, a.reference, a.status, now() >= a.check_until as past_check_window
-      from public.payment_attempts a
-      where a.provider = ${provider}
-        and ((a.status in ('created', 'initialized') and a.hold_expires_at <= now())
-             or a.status = 'captured')
-      order by a.hold_expires_at
-      limit ${limit}
+      select attempt_id, reference, status, past_hold, past_check_window
+      from app.claim_payment_attempts_for_reconciliation(${provider}, ${limit}::integer)
     ` as Promise<DuePaymentAttempt[]>,
   );
   return [...rows];
+}
+
+export interface LiveMemberPaymentAttempt extends DuePaymentAttempt {
+  cycle_key: string | null;
+  hold_expires_at: Date;
+  /** When a payment the provider still calls "pending" is released (24 h check window). */
+  check_until: Date;
+}
+
+/**
+ * The created/initialized attempts that can hold this member's obligation
+ * lock on this collection (20261204100000), newest first. Read so a retry can
+ * ask the provider about the blocking attempt instead of waiting for the sweep.
+ */
+export async function listLivePaymentAttemptsForMember(
+  db: PaymentDb,
+  collectionId: string,
+  memberId: string,
+): Promise<LiveMemberPaymentAttempt[]> {
+  const rows = await call(db, (tx) =>
+    tx<LiveMemberPaymentAttempt[]>`
+      select attempt_id, reference, status, cycle_key, hold_expires_at, check_until, past_hold, past_check_window
+      from app.live_payment_attempts_for_member(${collectionId}::uuid, ${memberId}::uuid)
+    ` as Promise<LiveMemberPaymentAttempt[]>,
+  );
+  return [...rows];
+}
+
+// ── Late-success re-check (20261205100000) ──────────────────────────────────
+
+export interface LateCheckAttempt {
+  attempt_id: string;
+  reference: string;
+  status: PaymentAttemptStatus;
+  /** How many times the re-check has claimed this attempt, this claim included. */
+  checks: number;
+  /** No later look will happen: what this look cannot settle is recorded for a person. */
+  final_check: boolean;
+  window_ends_at: Date;
+}
+
+/**
+ * Claims closed (expired/failed) attempts that reached the provider and closed
+ * less than `windowHours` ago, and are due another look. Locked SKIP LOCKED and
+ * pushed out by a bounded backoff before this returns, so two workers never
+ * take the same attempt. Changes no status.
+ */
+export async function claimPaymentAttemptsForLateCheck(
+  db: PaymentDb,
+  provider: string,
+  limit: number,
+  windowHours: number,
+): Promise<LateCheckAttempt[]> {
+  const rows = await call(db, (tx) =>
+    tx<LateCheckAttempt[]>`
+      select attempt_id, reference, status, checks, final_check, window_ends_at
+      from app.claim_payment_attempts_for_late_check(${provider}, ${limit}::integer, ${windowHours}::integer)
+    ` as Promise<LateCheckAttempt[]>,
+  );
+  return [...rows];
+}
+
+/** Records once that the late re-check could not settle a closed attempt. True when this call recorded it. */
+export async function recordPaymentReconciliationException(
+  db: PaymentDb,
+  attemptId: string,
+  kind: "late_check_unresolved",
+  lastOutcome: string,
+): Promise<boolean> {
+  const rows = await call(db, (tx) =>
+    tx<{ recorded: boolean }[]>`
+      select app.record_payment_reconciliation_exception(${attemptId}::uuid, ${kind}, ${lastOutcome}) as recorded
+    ` as Promise<{ recorded: boolean }[]>,
+  );
+  return rows[0]!.recorded;
+}
+
+// ── Operator payment review (20261205100100) ────────────────────────────────
+
+export type PaymentReviewOutcome = "investigating" | "confirmed_unsuccessful" | "refund_required" | "settled";
+
+export interface PaymentReviewQueueRow {
+  reference: string;
+  attempt_status: PaymentAttemptStatus;
+  review_reason: string | null;
+  exception_kind: string | null;
+  community_name: string;
+  collection_name: string;
+  cycle_key: string | null;
+  /** Integer kobo as a digit string. */
+  amount_kobo: string;
+  opened_at: Date;
+  latest_outcome: PaymentReviewOutcome | null;
+  latest_decision_at: Date | null;
+}
+
+/** Open review cases, oldest first. Operator connection only. */
+export async function listPaymentReviewQueue(db: PaymentDb, limit = 50): Promise<PaymentReviewQueueRow[]> {
+  const rows = await call(db, (tx) =>
+    tx<PaymentReviewQueueRow[]>`
+      select reference, attempt_status, review_reason, exception_kind, community_name, collection_name,
+             cycle_key, amount_kobo::text as amount_kobo, opened_at, latest_outcome, latest_decision_at
+      from app.payment_review_queue(${limit}::integer)
+    ` as Promise<PaymentReviewQueueRow[]>,
+  );
+  return [...rows];
+}
+
+/** Everything about one case as the database assembles it (attempt, contributor, provider statements, history…). */
+export async function getPaymentReviewCase(db: PaymentDb, reference: string): Promise<Record<string, unknown>> {
+  const rows = await call(db, (tx) =>
+    tx<{ c: Record<string, unknown> }[]>`select app.payment_review_case(${reference}) as c` as Promise<{ c: Record<string, unknown> }[]>,
+  );
+  return rows[0]!.c;
+}
+
+export interface ResolvePaymentReviewInput {
+  reference: string;
+  outcome: PaymentReviewOutcome;
+  note: string;
+  operatorUserId: string;
+  /** The provider's own transaction id of the recorded statement the decision rests on (null for not_found / investigating). */
+  evidenceTransactionId: string | null;
+  /** The mapped status of that statement, or "not_found". */
+  evidenceStatus: string | null;
+}
+
+export interface ResolvePaymentReviewResult {
+  resolution_id: string;
+  attempt_status: PaymentAttemptStatus;
+  contribution_id: string | null;
+}
+
+export async function resolvePaymentReviewCase(
+  db: PaymentDb,
+  input: ResolvePaymentReviewInput,
+): Promise<ResolvePaymentReviewResult> {
+  const rows = await call(db, (tx) =>
+    tx<ResolvePaymentReviewResult[]>`
+      select * from app.resolve_payment_review(
+        ${input.reference}, ${input.outcome}, ${input.note}, ${input.operatorUserId}::uuid,
+        ${input.evidenceTransactionId}, ${input.evidenceStatus})
+    ` as Promise<ResolvePaymentReviewResult[]>,
+  );
+  return rows[0]!;
 }
 
 // ── Receipt read (20261116100000) ───────────────────────────────────────────

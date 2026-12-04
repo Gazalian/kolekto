@@ -618,6 +618,31 @@ export const setCollectionRecurrenceSchema = z.object({
 
 export type SetCollectionRecurrenceInput = z.infer<typeof setCollectionRecurrenceSchema>;
 
+/**
+ * A recurring plan's terms (20261202100000): when each payment is due, how
+ * long before an unpaid period counts as overdue, and how the plan ends. The
+ * database re-checks every rule (due date inside the period, end not before
+ * what is already open) and applies them to periods not opened yet only.
+ */
+export const recurringPlanTermsSchema = z
+  .object({
+    collectionId: z.string().uuid(),
+    dueAfterDays: z.number().int().min(0, "The due date cannot be before the period starts").max(364),
+    graceDays: z.number().int().min(0).max(60, "Grace is at most 60 days"),
+    endsOn: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a date like 2027-12-31")
+      .nullable(),
+    periodCount: z.number().int().min(1, "At least one payment").max(520, "At most 520 payments").nullable(),
+  })
+  .refine((value) => value.endsOn === null || value.periodCount === null, {
+    path: ["periodCount"],
+    message: "Choose an end date or a number of payments, not both",
+  });
+
+export type RecurringPlanTermsInput = z.infer<typeof recurringPlanTermsSchema>;
+
 // ── A fundraiser's story (§5, §19) ─────────────────────────────────────────
 
 const storyPartSchema = z.string().trim().max(2000, "Keep each part to 2000 characters or fewer").optional();

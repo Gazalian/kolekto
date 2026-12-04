@@ -484,7 +484,7 @@ export interface PaymentReminderRosterRow {
   exempt: boolean;
   lastRemindedAt: string | null;
   reminderCount: number;
-  /** The last reminder email's delivery status (pending, sent, skipped, …), when there was one. */
+  /** Where the last reminder is (20261204100100): queued, deferred[:code], sent, in_app[:code], skipped:code or failed:code. */
   lastEmailStatus: string | null;
   canRemind: boolean;
   blockedReason: ReminderBlockedReason | null;
@@ -530,6 +530,64 @@ export async function listPaymentReminderRoster(
     })),
     total: rows[0] ? Number(rows[0].total_count) : 0, // invariant-allow: total_count is a row count (bigint from count(*) over ()), not money
   };
+}
+
+/**
+ * What happened to the latest reminder batches on a collection
+ * (20261204100100): per batch, how many members' reminders are queued,
+ * deferred, sent, in the Kolekto inbox only, skipped and failed right now, and
+ * whether reminder email can go out at all. transaction.view.
+ */
+export interface PaymentReminderBatchOutcome {
+  batchId: string;
+  createdAt: string;
+  cycleKey: string | null;
+  memberCount: number;
+  queued: number;
+  deferred: number;
+  sent: number;
+  inApp: number;
+  skipped: number;
+  failed: number;
+  topSkipReason: string | null;
+  emailAvailable: boolean;
+}
+
+export async function listPaymentReminderRecentBatches(
+  caller: CallerContext,
+  collectionId: string,
+  limit = 5,
+): Promise<PaymentReminderBatchOutcome[]> {
+  const rows = await call(caller, (tx) =>
+    tx<{
+      batch_id: string;
+      created_at: Date;
+      cycle_key: string | null;
+      member_count: number;
+      queued_count: number;
+      deferred_count: number;
+      sent_count: number;
+      in_app_count: number;
+      skipped_count: number;
+      failed_count: number;
+      top_skip_reason: string | null;
+      email_available: boolean;
+    }[]>`select * from app.payment_reminder_recent_batches(${collectionId}, ${limit})`,
+  );
+  return rows.map((r) => ({
+    batchId: r.batch_id,
+    createdAt: iso(r.created_at)!,
+    cycleKey: r.cycle_key,
+    memberCount: r.member_count,
+    queued: r.queued_count,
+    deferred: r.deferred_count,
+    sent: r.sent_count,
+    inApp: r.in_app_count,
+    skipped: r.skipped_count,
+    failed: r.failed_count,
+    topSkipReason: r.top_skip_reason,
+    emailAvailable: r.email_available,
+  }));
 }
 
 export interface SendPaymentRemindersResult {
