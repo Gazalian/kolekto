@@ -367,6 +367,16 @@ select is(
   'paused resumes'
 );
 
+-- An event publishes only once it says when it starts (20261130100000,
+-- app.collection_publish_problems). No output, so the plan is unchanged.
+do $$
+begin
+  perform app.set_collection_event(
+    (select id from tmp_tiered), '2026-12-20 18:00+01'::timestamptz, '2026-12-20 23:00+01'::timestamptz
+  );
+end;
+$$;
+
 select is(
   app.transition_collection_status((select id from tmp_tiered), 'draft', 'active')::text,
   'active',
