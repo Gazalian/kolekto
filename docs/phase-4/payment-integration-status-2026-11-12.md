@@ -26,7 +26,1285 @@
 
 > Updated at the end of every work session. Replace this whole section each time; older detail lives in the sections below.
 
-**Last updated:** 2026-11-25, session 62 — **M10 audited and committed locally (`00600a2`, `3096f45`). Not pushed. Staging and production NOT applied.**
+**Last updated:** 2026-12-04, session 83 (worker fixtures, F14/F15, announcement delivery, branch review) — see the
+Session 83 report directly below. The session-82 report and the session-80 summary that follow are kept for history.
+
+### Session 83 — announcement fixtures, F14/F15 root cause, end-to-end announcement delivery, branch readiness (2026-12-04)
+
+Scope (owner-approved in session 83): the three-branch plan, the `AppShell` fix, and redesigning the stale M13.3 /
+RT-3 worker fixtures to match current behaviour. Local itest only. Nothing committed, pushed, merged or deployed.
+
+**Done**
+- **RT-3 and M13.3-A/B/C1/C2 redesigned (test file only; no product code changed).** Two stale premises, both
+  proven from the code and the database, not assumed:
+  1. `collection.publish` also writes the **publisher notice** (processor `notifyPublisher`, enabled when the worker
+     role got `app.evaluate_actor_email` in `6e8227f`): one transactional row to the publishing owner's confirmed
+     address, deduped against audience addresses.
+  2. The fixture created each member with no email and set it afterwards, assuming `member.create` would write a
+     skipped confirmation. The worker reads the member when it processes the message, after the email is set, so
+     an **essential confirmation was always pending**. The fixture now adds the member with its email, as an
+     organiser does.
+  The tests now name every row they expect, by recipient, class and category, instead of counting:
+  per member one essential confirmation and one bulk `community_operational` announcement; one transactional
+  publisher notice; nothing else open in the community; no address twice per publish. Ledger checks are per
+  delivery and per `send_class`. Mailbox checks compare the **exact set of Message-IDs** per address (a duplicate
+  or a stray message fails). RT-3 now proves the grants are used (`{kind:"collection",pending:0}` instead of
+  the obsolete `collection_unavailable`) and that the publish writes only the publisher notice.
+  C1/C2 claim by hand with the unscoped `claim_next`; the other rows are deferred (future `next_retry_at`) so the
+  claim is deterministic, and each is asserted untouched at the end. C2 now reflects the open bulk class: the
+  worker's reservation is **granted** (one bulk ledger row — the documented residual window), the withdrawal
+  commits after it, the attempt is settled as a transient retry, and the next reservation is `ineligible`
+  (skipped `opted_out`, address erased, still one ledger row).
+  Two further test-only bugs found once the fixture passed: M13.3-A/B asserted `last_claim_at` the instant the
+  rows read `sent`, but the sender stamps it once at the end of the tick (`notification-sender.ts:372`) — now a
+  bounded wait that still requires it to move; C1 compared a postgres.js `Result` with `[]` — helpers now return
+  plain arrays.
+- **New M13.3-D (end to end through the real worker and Mailpit):** one publish to two members. The organiser's
+  pre-publish preview (`app.preview_collection_announcement_recipients(…,'announcement')`) says 2 email-eligible;
+  exactly 2 announcements are queued; every row is sent once on one counted attempt; each member's mailbox holds
+  exactly {confirmation, announcement}, the owner's exactly {notice}; the two bulk grants are ≥ 1 s apart (L5;
+  measured 2348 ms and 2384 ms); 5 ledger rows (2 bulk, 3 transactional); a replay of the publish message creates
+  no event, row, grant or email.
+- **New pgTAP `supabase/tests/93_bulk_send_limits.sql` (20/20):** bulk L4 boundary — 500th bulk grant in 24 h
+  granted, 501st `provider_daily_limited` (pending, address kept, attempt undone, no ledger row, retried when the
+  oldest grant leaves the window); transactional still granted while bulk is full; bulk L1 (4th email to an
+  address in 24 h → skipped `recipient_rate_limited`, address erased, no ledger row). Regression: pgTAP 44 42/42,
+  38 47/47, 51 41/41.
+- **F14 (test synchronisation, fixed):** the evidence log shows the `worker_database_timeouts` line printed right
+  after "connected"; the test read it before the next stdout chunk arrived. F14-LOCK now waits for the whole line,
+  then makes the same assertion. Passed 5/5 runs since (one further run was cancelled by the gate, below).
+- **F15 (host resource starvation — not a worker defect; evidence):** during the failing runs the host was at 100 %
+  CPU with 250–450 MB of 8 GB RAM free (one Chrome process ≈ 69 % of the 4 cores, the Comet browser ≈ 30 %, VS Code
+  ≈ 25 %; the DEV Supabase stack also running). A read-only sampler (`pg_stat_activity` + heartbeat) showed worker
+  loop gaps of 4–11 s inside one worker (normal ≈ 2 s), the database waiting on the client (`Client:ClientRead` > 1 s)
+  and `WalSync` waits on trivial statements; in the same windows **the test harness's own Postgres connection timed
+  out** (`CONNECT_TIMEOUT 127.0.0.1:55422`), the integration gate's identity probe timed out (10 s), and
+  `docker exec … select 1` took 3 min 36 s and failed with a Docker 500. `pg_stat_statements` shows the new opening
+  jobs at ≤ 60 ms max. The released message is processed on the next loop when the loop runs. No test change was
+  made for F15 (its 15 s bound is kept). Result: F15-ARCHIVE 4/5 passes this session; its one failure is the harness
+  connect timeout.
+- **Announcement delivery verified (migration `20261204100200`), Mailpit only:** see M13.3-A/B/D and pgTAP 93 above —
+  intended recipients only, exactly one delivery per recipient, ledger per class, duplicate protection on replay,
+  opt-out honoured at send time, retry path (C2 transient retry → recheck), bulk L1/L4/L5 limits.
+- **Branch review** (`docs/phase-4/git-separation-plan-2026-12-03.md`, new "Session 83 additions"): no file deleted,
+  nothing staged (122 modified, 86 untracked); the 13 uncommitted migrations follow the last committed one
+  (`20261126100000`) in plan order; session-83 files assigned to branch 3; exclusions hold (`supabase/.temp`,
+  `.env*`, `tests/e2e/itest.local/`, `apps/web/.next-e2e/` git-ignored; `qa-out/`, `supabase/pending-migrations/`,
+  every evidence run folder untracked and on the never-commit list). Secret scan of the whole working diff and
+  untracked files: only zero-filled placeholder keys marked `invariant-allow` and the local loopback default
+  `postgres:postgres@127.0.0.1:55422` in doc comments.
+
+**Results (local itest)**
+- **Full worker integration lane, fresh `itest:reset` → `worker-role` → `net-lockdown`, `--with-smtp`: 90/90 pass**
+  (89 + M13.3-D), host at 100 % CPU for most of the run.
+- `--worker-reliability` after a fresh reset: 8/8. `--worker-runtime` (both real-worker files) run 1: 30/36 (five
+  M13.3 failures = the stale confirmation premise, fixed next; F15 = harness connect timeout); run 2 during the
+  worst host stall: 22 pass / 6 fail / 8 cancelled (gate probe timeout, worker session timeout, the two test bugs
+  fixed above). Run 3 (after the 90/90 lane): 35/36 — every targeted test passed (F14-LOCK, F15-ARCHIVE, RT-3,
+  M13.3-A/B/C1/C2/D; bulk grant gap 3750 ms); the one failure was **CFG-REVOKED**, an untouched test: it expected
+  "giving up after **1** consecutive queue poll failure", but the harness's `pg_terminate_backend` landed on a poll in
+  flight (`CONNECTION_CLOSED`, transient) before the reconnect met the revoked credential (`28P01`, fatal → exit), so
+  the worker printed "after 2". The product behaviour is correct (exit 1 at the first refused login). The assertion
+  now requires exactly that — last poll error `28P01`, at most the one terminated poll before it, and the matching
+  "giving up after N" line — checked offline against both real logs (pass/fail runs). **Run 4 on the final code:
+  36/36** (host at 100 % CPU for most of it; bulk grant gap 2437 ms).
+- **Repeat counts since each fix:** F14-LOCK 5/5; RT-3 5/5; M13.3-A/B/C1/C2 3/3 (full lane, runs 3 and 4); M13.3-D
+  4/4; F15-ARCHIVE 4/5 (the one failure is the harness connect timeout under host starvation); CFG-REVOKED 1/1 live
+  plus both real logs offline.
+- `tsc --build` clean; invariants 7/7; lint 0 errors (1 pre-existing warning in `(auth)/verify/VerifyForm.tsx`, a file
+  no branch changes); unit tests: web 658, worker 861, packages 241 + 75 + 24 + 290 + 38 + 95 + 71 — all pass.
+
+**Organiser status (what the organiser actually sees):** before publishing, the preview count (verified equal to what
+is queued, M13.3-D); after the announcement dialog, "Announcement queued for N recipients" / "This announcement was
+already sent." and "Queued is not delivered…". There is **no per-recipient delivery status for announcements** after
+sending (payment reminders have one, `20261204100100`). Not built — a product decision, recorded as a gap.
+
+**Observations (not changed)**
+- P3: the publisher notice is written even when the published collection id does not exist (RT-3 seeds one). Real
+  publishes always have a collection; only a hand-made or replayed message after a deletion could hit it.
+- P3: the publisher notice uses the member announcement template ("collection.publish"), and has a null category,
+  so the per-address L1 cap applies to it although the processor comment calls it "essential".
+- EV-1 has the same instant `last_claim_at` assertion as M13.3-A had; with one row the window is tiny and it has
+  passed every run. Not changed (not in scope).
+
+**Not verified**
+- Real email delivery (by design: Mailpit only). No staging/production, no Paystack call.
+- Branch tips building on their own: the split has not been made (needs hunk-splitting; owner approval).
+- Invalid-OTP onboarding test (needs a confirmation-on stack; unchanged from session 82).
+
+**Environment safety:** only the local itest stack (`kolekto-itest`) was reset (wrapper with its confirm flag) and
+tested; pgTAP ran in rolled-back transactions on itest; a read-only sampler queried `pg_stat_activity`,
+`pg_stat_statements` and `notification_sender_state`. The DEV stack and your applications were not touched. The
+pause switch reads false after every run. No staging/production connection, no `supabase migration up --db-url`,
+no real email, no Paystack request, nothing committed, pushed or deployed.
+
+**Readiness per branch (owner approval required for every commit)**
+1. `feat/frontend-redesign` — **ready to split and commit.** Includes the `AppShell` z-index fix (verified in session
+   82). Three files must be split by hunk with branch 2 (`c/[slug]/page.tsx`, `[communitySlug]/page.tsx`,
+   `globals.css`). Message: `feat(web): redesign shell, account and community screens`; `fix(web): keep the
+   notification panel above the page column`; optionally `test(e2e): sign up on a confirmation-off stack`.
+2. `feat/collection-creation-fundraiser` (on 1) — **ready to split and commit.** Migrations `20261130100000`,
+   `20261201100000`; e2e as in session 82. Messages unchanged from session 82.
+3. `feat/recurring-and-payment-reliability` (on 2) — **ready to split and commit**, layer-ordered as planned, with
+   the session-83 tests added: pgTAP 93 in the payment-reliability database commit, the two worker test files in the
+   worker commit. Additional message: `test(worker): name every announcement, confirmation and publisher-notice row;
+   bulk limit boundaries; exact exit on a revoked credential`. Migration `20261204100200` (bulk caps 500/day, 1/s) is now verified end to end locally.
+
+**Next**
+1. Owner: review the changesets and approve the actual commits per branch.
+2. On approval: create the three local branches (no push), split mixed files by hunk, and run tsc/lint/unit tests on
+   each branch tip.
+3. Optional product decisions: per-recipient announcement status for organisers; the two P3 publisher-notice
+   observations.
+4. If F15-type timeouts recur, run the worker lanes with Chrome/Comet closed (or the DEV stack stopped) — the
+   evidence points at host load.
+
+**Paste-ready prompt for the next session**
+> KOLEKTO — SESSION 84. Read "Latest report" (Session 83) in docs/phase-4/payment-integration-status-2026-11-12.md
+> and docs/phase-4/git-separation-plan-2026-12-03.md (incl. "Session 83 additions"). If the owner approved the
+> commits: create the three local branches exactly as planned (no push), splitting mixed files by hunk, excluding
+> qa-out/, supabase/pending-migrations/, docs/database/evidence/m13.2-final-corrections/runtime/, .env*,
+> supabase/.temp and tests/e2e/itest.local/; run `npx tsc --build`, lint and unit tests on each branch tip; commit only
+> what the owner approved, with the messages in the report. Local itest only; no push/merge/deploy without explicit
+> approval.
+
+**Session 80 summary (superseded):** 2026-12-02, session 80 (payment reliability, security, CI) — **Late-success re-check, operator
+review workflow (backend + CLI), needs_review ≠ paid, reminder-read enumeration fix, stale "payment started" email,
+preview dates and the three CI items are implemented and tested. Three NEW migrations (`20261205100000/100100/100200`)
+and edits to three uncommitted `20261204…` migrations are NOT applied anywhere: itest:reset was refused by its own
+health gate (Docker Desktop cannot exec the itest auth container's health probe). Database tests ran inside
+rolled-back transactions on itest instead. Nothing committed, pushed or deployed.**
+
+### Session 82 — full regression, browser e2e, concurrency, pre-commit readiness (2026-12-03)
+
+Scope: every uncommitted workstream (frontend redesign, collection creation/fundraiser, recurring, payment
+reliability, reminders). Environment: local itest only (`kolekto-itest`, API 55421, DB 55422, Mailpit 55424) via
+`scripts/itest/itest.mjs`; web built against itest and served on 127.0.0.1:3011 with
+`KOLEKTO_LOCAL_PAYMENT_PROVIDER=fake`. No staging/production, no Paystack call, no `supabase migration up --db-url`,
+no supabase CLI in the main workdir (it is linked to a remote project). Nothing committed, pushed or deployed.
+
+**Done (verified as stated)**
+- **Full migration chain applied for the first time:** `itest:reset -- --confirm-reset-kolekto-itest` (owner-approved
+  wrapper) applied all 172 migrations, copy byte-identical; then `itest:worker-role` and `itest:net-lockdown`.
+- **pgTAP 90/90 files pass on the clean chain**, including session-80's 88–91. The long-standing "baseline" failures
+  (14, 18, 20, 23, 34, 57, 63, 65) all pass after a clean reset: they were residual-data artefacts, not defects.
+- **New pgTAP `supabase/tests/92_recurring_frequency_lock.sql` (9/9):** a published plan's frequency/start cannot
+  change (RECURRENCE_LOCKED); `update_recurring_plan` has exactly the six documented arguments; authenticated/anon
+  have no INSERT/UPDATE/DELETE on the plan; a direct UPDATE is refused (42501) for the owner and anon; terms unchanged.
+- **New real two-session concurrency script `scripts/verify/payment-reliability-concurrency.mjs` — 32/32** on a
+  scratch clone (`kolekto_scratch_payrel`, guard: name must start `kolekto_scratch`, localhost only): reconciliation
+  claim and late-check claim are SKIP LOCKED (a held claim does not block a second claimer; 10 simultaneous rounds
+  never double-claim); duplicate late success → one contribution, one `capture:<id>` journal; two expired attempts
+  for one obligation both succeeding → one completed, the other needs_review/already_paid; concurrent
+  `resolve_payment_review` settled → second refused REVIEW_CASE_NOT_OPEN, one contribution, one decision; two
+  concurrent checkouts for one obligation → one live attempt. Member-removal concurrency 62/62.
+- **Browser e2e had not been run since sessions 75/76 changed the UI; tests in 8 spec files were stale.** Fixed in the specs only
+  (no product change), without weakening what they prove:
+  - Rich-text fields (tiptap) carry a "Formatting for …" toolbar → select the textbox by role.
+  - Checkbox basket → ProductCard/QuantityStepper buttons ("Add …", "One more …").
+  - Per-order limits and the fundraiser minimum are now ALSO enforced in the browser, so the server-refusal
+    assertions forge the request on the wire (`tests/e2e/helpers/forge.ts`) and assert the forgery reached the
+    server. Server-side refusal is still proven, not assumed.
+  - Fundraiser: host suggestions removed (automatic ₦5k–₦100k presets), fee preview priced at the minimum, client
+    message "The smallest amount is ₦1,000." asserted, then the server refusal via forgery.
+  - Amount field label moved to a fieldset legend → `tests/e2e/helpers/amount.ts`.
+  - `FramedImage` renders a decorative `aria-hidden` blurred copy → cover selectors exclude it.
+  - "View larger: Item photo" button made `getByLabel("Item"/"Photo")` ambiguous → exact role/regex lookups.
+  - Fundraiser page wording "Anyone with this link can donate — no account or membership needed."
+- **E2E priority batch (creation, all types, collections, contributor, payments, post-publish reminders): 39/39**
+  (31 + 2 flaky-then-passed in the batch; the 6 stale failures pass on rerun with the fixed specs: 7/7).
+  All 7 payment flows (fixed, open, tiered, items, ticketing, fundraiser, recurring) paid through the fake checkout,
+  plus declined and cancelled.
+- **DB integrity after the flows** (itest, read-only): 16 attempts, 7 contributions, 14 journals; no attempt with
+  >1 contribution; no contribution on a non-completed attempt; every journal balances; no obligation with >1 live
+  attempt or paid twice; no completed attempt without a contribution; charged = contribution + fees for
+  contributor-pays.
+- **Unit/static:** domain 290, validation 71, config 75, db 24, adapters 241, payments 95, worker 861, web vitest
+  658/658; root `tsc --build`, web and worker tsc clean; web lint 0 errors (1 old warning `VerifyForm.tsx:72`);
+  invariants 7/7; web build against itest OK (no `sk_test` in the bundle).
+- **Reviews (no change needed):** needs_review→captured guard is narrow (only `provider_status_unrecognised`, only
+  inside `resolve_payment_review` via a transaction-local flag, then the normal T2). The payment-review CLI moves no
+  money: `refund_required` records a decision only; `settled` runs T2 (internal ledger + contribution). Tiered/item
+  duplicate display names are blocked at zod (trim + case-insensitive), in SQL (trim) and by unique `lower(name)`
+  indexes; checkout prices by id. Manual security pass of the changed server actions: amounts, periods and stock
+  come from SQL; anonymity re-checked in the DB; recurring officer actions rely on DB permission checks.
+- **Git separation plan verified and corrected** — appended to `docs/phase-4/git-separation-plan-2026-12-03.md`:
+  3 branches, not 4 (recurring and payment reliability cannot be split: `RecurringPeriodsPanel.tsx` needs
+  `ReminderOutcomes.tsx`, `lib/reminder-delivery.ts` and the delivery-truth SQL of `20261204100100`).
+
+- **E2E batch 2 (audience, auth, field deletion, groups, invitations, member identity, notifications, onboarding,
+  protected routes, references/exports, mobile wizard): 29 passed, 8 failed → after fixes 36/37** (the 37th is
+  environmental, below). Notifications 12/12 and onboarding 6/7 on rerun against the rebuilt app.
+- **Product defect found and fixed (P2, caused by the redesign):** on desktop the notification panel was partly
+  covered by the page header — the new sticky/`isolate` sidebar is its own stacking context, so the panel's `z-50`
+  only counted inside it, and the main column's animated `k-rise` headers painted over the part of the panel past
+  the sidebar ("Mark all read" unclickable on community pages). Fix: `z-40` on the desktop `<aside>` in
+  `apps/web/components/AppShell.tsx` (one class + comment; the wizard footer is `sm:static`, `ImageViewer` portals
+  to `<body>` at `z-[100]`, so nothing else changes order). Verified: rebuilt, notifications spec 12/12 incl.
+  "marks all notifications as read"; web tsc and eslint on the file clean. Portalling the panel was rejected: it
+  would move the panel out of the keyboard order after the bell.
+- **Onboarding spec fixed (test only):** itest runs with `enable_confirmations = false`, so signup signs the user
+  in and `/verify` forwards to `/welcome`; the spec's own helper treated that as "no signup". Now records the email
+  once signup is submitted (still signs up again if not on `/welcome`).
+- **Real mobile device profiles** (`tests/e2e/itest.local/playwright.mobile.config.ts`, git-ignored; Pixel 7 and
+  iPhone 13 viewport/UA/touch on Chromium): mobile wizard fixed/items/ticketing and the notification bell at 390 px
+  pass on both (ticketing flaky once on Pixel 7: a step stayed on "Saving…" > 45 s, passed on retry). "The public
+  page works at phone width" cannot run under a phone profile by design (the organiser half drives the desktop
+  sidebar; its contributor half already uses a 390 px context and passes in the desktop run).
+- **Worker integration lane `--with-smtp` after a fresh reset: 89 tests, 83 pass, 6 fail, 0 cancelled** (the first
+  session-82 run cancelled 38 under memory starvation). Five failures are PRE-EXISTING test-fixture staleness, not
+  caused by this work: RT-3 expects `collection_unavailable`, but `a163948` (2026-11-09) granted the itest worker
+  role `evaluate_collection_email_recipients`; M13.3-A/B/C1/C2 assert "exactly one `collection.publish` email row",
+  but `6e8227f` (2026-11-09) granted `evaluate_actor_email`, so every publish also queues the publisher's
+  transactional notice (2 rows, verified in the DB). HEAD has the same grants; the SMTP lane had not been run since
+  (sessions ran `--without-smtp`). Fixing needs a fixture redesign (the publisher row also competes for the claim
+  the M13.3 tests reason about) — not done, owner decision. Sixth: F15-ARCHIVE timed out at its 15 s bound waiting
+  for the archive after release, in a fresh worker; the test file is unchanged, but the worker now runs three new
+  start-up probes and the period/collection opening jobs on its first tick. **Rerun after another fresh reset:
+again 83/89, the same five fixture failures, F15 PASSED, and F14-LOCK failed instead** (its first assertion reads
+the `worker_database_timeouts` start-up line immediately after the worker reports "connected"; both lines are
+printed back to back by unchanged code — a stdout-chunk race). A different reliability test failing on each run
+points to timing flakiness under host load, not a regression; not proven either way.
+- **DB integrity after the payment e2e flows** — see above; all seven checks hold.
+
+**Not verified / open**
+- Invalid-OTP onboarding test: not runnable on itest (no verification step with confirmations off). Needs a stack
+  with email confirmation on.
+- Session-79 change M13.3-A ("announcement sent once under the bulk caps", `20261204100200`) is NOT verified end to
+  end: its test is blocked by the pre-existing fixture issue above.
+- Wizard "Saving…" > 45 s seen twice in ~90 browser tests (fixed flow step 4, ticketing step 2); passed on retry;
+  the save path already awaits every action and converts throws to messages. Most likely host slowness (≈600 MB
+  free); not reproduced deterministically. P3 observation.
+- `get_member_payable_periods` is anon-callable with the member UUID as capability (same model as the pre-existing
+  `get_collection_member_context`) — P3 observation, unchanged.
+- The `security-review` skill could not run (repo has no `origin/HEAD`); a manual pass was done instead.
+- `tests/qa-shots/shots.spec.ts` (git-ignored) still uses the old amount label.
+
+**Environment safety:** only the local itest stack and a scratch database cloned from it were touched (resets only
+through the wrapper with its confirm flag). The idle local DEV stack (54321/54322) and the stale :3000 dev server
+were stopped with the owner's approval to free memory (containers kept; restart with `docker start
+supabase_db_kolekto supabase_auth_kolekto supabase_rest_kolekto supabase_storage_kolekto supabase_inbucket_kolekto
+supabase_kong_kolekto`). Payments used the local fake provider only; no Paystack request; email only to Mailpit. No
+staging/production connection, no `supabase migration up --db-url`, nothing committed, pushed or deployed.
+
+**Proposed branches and commit messages (owner approval required; nothing staged)** — per
+`docs/phase-4/git-separation-plan-2026-12-03.md` (3 branches):
+1. `feat/frontend-redesign` — `feat(web): redesign shell, account and community screens` (+ `fix(web): keep the
+   notification panel above the page column`).
+2. `feat/collection-creation-fundraiser` (on 1) — `feat(web): rich text, galleries, quantity steppers and fundraiser
+   presets in collection creation`; `test(e2e): follow the session-76 ordering UI; prove server refusals by request
+   forgery`.
+3. `feat/recurring-and-payment-reliability` (on 2), layer-ordered — `feat(db): recurring periods, frequency lock and
+   amount approval` (+ pgTAP 82–84, 92); `feat(db): late-success re-check and operator payment review` (+ pgTAP
+   85–91); `feat(payments): late check, review resolution and blocking-attempt reconciliation`; `feat(worker):
+   late-check loop, period opening, truthful reminder delivery`; `feat(web): periods panel, payable periods and
+   under-review messaging`; `test: payment-reliability concurrency script, e2e and status docs`.
+
+**Next**
+1. Owner: approve (or amend) the 3-branch split and the commit messages; approve the `AppShell` fix.
+2. Owner decision: redesign the M13.3 runtime fixture (publisher notice) so RT-3 and M13.3-A/B/C pass — this is
+   what verifies the bulk-cap send of `20261204100200`.
+3. Run the invalid-OTP onboarding test on a confirmation-on local stack.
+4. The DEV stack containers were restarted at the end of session 82; the old :3000 `next start` server was not
+   (start it again if you use it).
+
+**Paste-ready prompt for the next session**
+> KOLEKTO — SESSION 83. Read "Latest report" (Session 82) in docs/phase-4/payment-integration-status-2026-11-12.md
+> and docs/phase-4/git-separation-plan-2026-12-03.md. If the owner approved the split: create the three local
+> branches exactly as planned (no push), splitting mixed files by hunk, excluding qa-out/, supabase/pending-migrations/,
+> docs/database/evidence/m13.2-final-corrections/runtime/, .env*, supabase/.temp and tests/e2e/itest.local/; run
+> tsc/lint/unit tests on each branch tip. Separately, fix the M13.3 runtime-test fixture so the publisher notice
+> (6e8227f) no longer breaks RT-3 and M13.3-A/B/C, then rerun `npm run test:integration -- --with-smtp` after
+> `itest:reset`/`worker-role`/`net-lockdown`. Local itest only; no commit/push/deploy without explicit approval.
+
+### Session 80 — late payments, review workflow, needs_review messages, enumeration, notifications, CI
+
+**Done (verified as stated)**
+- Late-success re-check (`20261205100000`, `packages/payments/src/late-check.ts`, worker loop every 5 min):
+  expired/failed attempts that reached the provider are asked again by their ORIGINAL reference for 72 h
+  (15 min doubling, cap 8 h, one look ~5 min before the window ends, then never again). Only a provider success
+  goes through the existing T1/T2 (`recordAndCapture`); nothing else writes. An unresolved final look is recorded
+  once in `payment_reconciliation_exceptions` (append-only, server-only).
+- Operator review (`20261205100100`, `packages/payments/src/payment-review.ts`, `npm run payment-review` in
+  apps/worker): list / show / resolve with outcomes investigating, confirmed_unsuccessful, refund_required,
+  settled. Every non-investigating decision must cite a provider statement T1 recorded for that attempt; the
+  database refuses unsupported decisions; decisions are append-only and audited (actor = operator's user id).
+  **Financial state-machine change:** the attempt guard gains one exit, needs_review → captured, only for an
+  attempt parked as `provider_status_unrecognised`, only inside the resolver (transaction-local flag), followed
+  by the normal T2. No staff web UI yet (no platform-staff role exists).
+- needs_review is no longer "paid": retry reports `underReview`; checkout returns `under_review`; callback page,
+  in-progress message and the needs_review email say "needs to be verified… don't pay again… Kolekto is looking
+  into it" and never "received".
+- Reminder reads (`20261204100100` edited): permission checked first; missing and inaccessible collections
+  give the same 42501 refusal.
+- Notifications: stale "payment started" skipped at processing and at send time (`20261205100200`, recheck);
+  "cancelled" wording replaced by "not completed within the time allowed"; in-progress message uses the
+  attempt's own hold end / check-window end in Lagos time.
+- Preview page uses `app.recurring_opened_period_dates` (`20261204100300` edited) — the same SQL the public
+  page uses.
+- CI: invariant checker no longer treats `join money m` as a money column (relation keywords skipped);
+  two narrow `invariant-allow` comments (a percentage, SVG coordinates); MoneyPanel lint fixed with a justified
+  disable; test 38 now subtracts the platform-wide send count already in the window (was contamination, not a
+  regression: 47/47 clean, 47/47 with 6 simulated rows; HEAD gives 38/47 under the same simulation).
+
+**Evidence**
+- Unit: payments 95/95 (incl. 18 new), worker 858/858, web vitest 658/658, domain 290, validation 71,
+  adapters 241, db 24, config 75. Root `tsc --build`, web/worker/payments tsc clean. Web lint 0 errors
+  (1 old warning). Invariants: all seven hold.
+- pgTAP, run with the session-80 SQL loaded inside each test's rolled-back transaction on itest (itest still
+  has 169 migrations, nothing persisted): new 88 (41/41), 89 (37/37), 90 (9/9), 91 (17/17); regressions 60,
+  85, 86, 87 pass. Full suite (90 files): only the known baseline failures remain (14, 18, 20, 23, 34, 57, 63,
+  65; 58 and 62 now pass). 01_rls_coverage newly flagged the two server-only tables; they were added to its
+  documented list (01: 4/4).
+
+**Not verified**
+- Migrations not applied to itest (reset refused); integration lane and browser e2e not run against them.
+- SKIP LOCKED concurrency of the late-check claim not exercised (needs two sessions on committed data).
+- No real Paystack call; no email sent.
+
+**Next**
+1. Fix Docker Desktop (restart it when convenient), then `npm run itest:reset -- --confirm-reset-kolekto-itest`
+   and `npm run itest:worker-role`; rerun pgTAP, the integration lane (`--without-smtp`) and e2e.
+2. Owner decisions: accept the guard change; staff UI and refund process owner; separation plan below.
+3. Split the working tree into branches (plan in the session-80 report) — needs explicit approval.
+
+**Paste-ready prompt for the next session**
+> KOLEKTO — SESSION 81. Read "Latest report" in docs/phase-4/payment-integration-status-2026-11-12.md.
+> Verify Docker Desktop is healthy and the itest auth container reports healthy. Then, using only the itest
+> wrapper, run `npm run itest:reset -- --confirm-reset-kolekto-itest` and `npm run itest:worker-role`, confirm
+> 172 migrations applied and the copy byte-identical, and rerun: full pgTAP, worker integration lane
+> (`--without-smtp`), payments/worker/web unit suites, lint, invariants, and the payment e2e specs if fixtures
+> can be seeded. Add integration tests for the late re-check (expired → late success completed once; duplicate
+> webhook; already-paid period). Do not commit, push, deploy, or touch staging/production.
+
+### Session 79b — code review, SES configuration approval, staging readiness
+
+**Done**
+- SES: the owner confirmed a quota of 50,000/day and 14/s. Kolekto's own caps stay at bulk 500/day and 1/s
+  (transactional 180/day and 1/s); nothing was raised. The worker's startup check compares the summed caps
+  (680/day, 2/s) with the account quota. It refuses when sending is disabled, when production access is missing in
+  production, or when a cap is at or above the quota. A test for the confirmed quota was added (adapters 241/241).
+- Fixed: `app.payment_reminder_delivery_state` now looks up by the full unique key (recipient), proven with EXPLAIN
+  (`20261204100100`, edited in place; still unapplied outside itest).
+- Fixed: after an organiser edits the plan, the public "Next payment due" line now uses the opened period's own due
+  date rather than recomputing it from the edited plan (`20261204100300` gained two columns; `public-read.ts`,
+  `recurring-due.ts`, `CollectionView.tsx`). pgTAP 87 12/12; vitest `recurring-due` 9/9.
+- Browser on itest (web :3011, fake provider, worker → Mailpit):
+  - Public due line.
+  - Abandon a checkout: during the 30-minute hold the period shows "Payment in progress" and cannot be selected.
+  - Hold elapsed with the worker stopped: pressing Pay reconciled the stale attempt to `failed/provider_abandoned`,
+    the retry completed, there is exactly one contribution, and the period is `paid`.
+  - Hold elapsed with the worker running: the sweep expired the attempt 47 s after the hold, "Payment not
+    completed" was emailed, and a new payment completed once with a receipt.
+  - Reminder batch: sender off gives `queued`/paused; sender on gives `sent`, and the Mailpit email lists the
+    periods and their total. The cooldown is enforced.
+
+**New findings (not fixed; pre-existing code)**
+- `payment.initialized` ("Payment started") can be emailed AFTER the receipt. The worker message failed once (57014,
+  slow itest DB) and was retried 30 s later, after `payment.captured`. `notification-payment.ts` does not check that
+  the attempt is still `initialized` before sending. Low severity; fix later by skipping the email when
+  `ctx.status <> 'initialized'`.
+- CI gates are red regardless of this diff:
+  - invariants: 3 false positives (`join money m` CTE, SVG `toFixed`, a percent `Number()`);
+  - web lint: 1 error in committed `MoneyPanel.tsx:420`.
+- Wording to change before staging: `payment.failed` (not_completed) says "cancelled". Recommended text: "closed —
+  if you completed it, you'll get a receipt; don't pay again until you hear from us".
+
+**Verified**
+- Type checks: root `tsc --build`, web and worker tsc all exit 0.
+- Unit tests: worker 853, adapters 241, config 75, db 24, domain 290, migration 38, payments 77 and validation 71,
+  all passing. Web vitest 656/656 when run alone; under `npm test` all 35 files failed to start next to the dev
+  server, then passed on re-run.
+- eslint is clean on the changed files.
+- Full pgTAP on itest:
+  - Baseline failures 14, 18, 20, 23, 34, 57, 63 and 65 remain; 58 and 62 now pass.
+  - 38 failed 38/47 because the test caps the platform at 10 sends/hour and itest still held this session's real
+    Mailpit sends (the send log is append-only). RE-RUN RESULT: see below.
+
+**Not verified**
+- No real Paystack TEST abandoned checkout through the sweep.
+- Owner-side browser login on itest (the itest auth container DNS times out); the owner reminder RPC was run via
+  psql instead.
+
+**Conditions for a staging trial**
+1. Owner approves the `payment.failed` wording, or accepts it as is.
+2. Apply the four migrations on staging only.
+3. `GRANT EXECUTE` to the worker login role on the 4 `PAYMENT_SWEEP_FUNCTIONS`. The worker connects without
+   `SET ROLE`.
+4. The sender switch stays off until deliberately turned on.
+5. Decide the CI red gates first, since a commit will fail CI as things stand.
+
+**Paste-ready prompt:** "Session 79b reviewed the recurring-collections diff (see the status doc). Fix the CI red
+gates (invariant false positives, MoneyPanel lint) and the payment.failed wording if I approve, then commit on a
+feature branch. Do not push, deploy, or touch staging/production without my explicit go-ahead."
+
+### Session 79 — deployment blockers: abandoned checkouts, truthful reminders, secondary fixes
+
+**Done**
+- Blocker 1, abandoned Paystack checkout (`20261204100000`, pgTAP 85 24/24):
+  - `payment_attempts.reconcile_after` / `reconcile_checks` and `app.claim_payment_attempts_for_reconciliation`.
+    It claims due attempts with `FOR UPDATE SKIP LOCKED`, so no attempt is processed twice at once, and leases each
+    one with bounded backoff (1 min doubling, capped at 30 min). Newer attempts can no longer be starved.
+  - The existing worker sweep (`packages/payments/src/sweep.ts`) is extended rather than replaced. It now runs in
+    every environment: Paystack where keys are set, the fake provider locally. A live key is refused locally.
+  - Checkout retry (`reconcileBlockingAttempts`, web `actions.ts`): on `PAYMENT_IN_PROGRESS` it verifies the
+    blocking attempt with Paystack. If abandoned past its hold, the attempt is expired and checkout retries once.
+    If it was paid, the contributor is told so (no second payment). If still inside its hold, the contributor is told
+    the Lagos time to try again.
+  - Settlement, idempotency, the state machine and the one-live-attempt index are unchanged. A late success after
+    expiry is still captured once; a second payment for the same period goes to `needs_review/already_paid`
+    (pgTAP 85).
+- Blocker 2, reminders:
+  - `20261204100100` adds `app.payment_reminder_delivery_state` with the states queued / deferred / sent / in_app /
+    skipped / failed.
+  - The cooldown is now held only by reminders that were not skipped or failed.
+  - The roster shows the true state of each reminder. `app.payment_reminder_recent_batches` gives the organiser a
+    per-batch summary.
+  - `20261204100200` opens the bulk class at 500 emails/day and 1 email/s (it was 0/0). The SES startup check now
+    sums all classes.
+  - The UI says "queued", never "sent", until the provider accepts the email. It shows a "Recent reminders" outcome
+    list and warns when email sending is paused or limited. The one-time reminder panel now also warns when the
+    member notice is missing.
+- Secondary fixes:
+  - A — Paystack email refusal: the real TEST response is `invalid_params` / `"email" must be a valid email`. The
+    contributor now gets "Paystack could not accept this email address…". Kolekto's own validation is unchanged.
+  - B — public recurring page (`20261204100300`, pgTAP 87 9/9): the page now says, for example, "On the 10th of each
+    month · Next payment due 10 Dec 2026" (Lagos dates, same domain arithmetic as the wizard).
+  - C — single-period reminder email: it says due on / due today / was due and still outstanding / overdue. The
+    subject is "Overdue payment: …" when the period is overdue.
+  - D — opted-out members and members with no email address are covered by the delivery states (in_app:… /
+    skipped:no_recipient).
+
+**Verified (this session)**
+- Unit tests:
+  - payments 77/77, db 24/24, adapters 240/240, domain 290/290, validation 71/71.
+  - worker 853/853.
+  - web vitest 654/654 (35 files).
+- Type check: root `tsc --build` 0, web tsc 0, worker tsc 0.
+- Lint: eslint clean on changed web files.
+- Invariants: 3 remaining violations, all pre-existing and unchanged against HEAD (`fundraising.ts`, `pdf/brand.ts`,
+  `20261202100000:615`).
+- pgTAP on itest: 85 24/24, 86 30/30, 87 9/9, 44 42/42, 52 76/76, 38 47/47, 60 33/33, 82 51/51, 08 58/58,
+  13 48/48, 74 35/35, 80 19/19, 51 41/41. Full run (86 files): 76 pass. The 10 failing files are exactly the known
+  baseline (14, 18, 20, 23, 34, 57, 58, 62, 63, 65). Test 51 had pinned the old zero bulk cap. It was updated: the
+  first eligible row is now `granted`, and later rows in the same second are deferred `provider_rate_limited`.
+- Real sweep on itest: one sweep against the 11 leftover `fake` attempts (fake provider). Result: 11 claimed and
+  expired, `reconcile_checks` = 1, 0 contributions, 5 obligations unlocked, and the second run had nothing due.
+- Paystack TEST probe: one initialize call with an invalid email only, so no transaction was created.
+
+**Not verified**
+- No Paystack-provider sweep against a real abandoned TEST checkout. The leftover itest attempts are all `fake`.
+- No browser run of the new reminder outcome UI or the public due line.
+- No Mailpit delivery run with the new bulk caps.
+
+**Owner decisions needed before staging**
+1. Bulk caps of 500/day and 1/s. SES production access is needed with a quota of at least 681/day and more than
+   2/s.
+2. Keep the existing rule: a payment still "pending" after the 24 h check window is expired (a late success is still
+   captured, and a duplicate goes to review).
+3. Contributors who abandon a checkout will now receive the existing `payment.failed` email ("not completed in
+   time") in staging and production.
+
+**Deploy steps (when authorised):**
+- Apply the 4 migrations.
+- Grant the worker operator role EXECUTE on the 4 sweep functions (`PAYMENT_SWEEP_FUNCTIONS`).
+- Set the Paystack env vars on the worker.
+- Confirm the SES quota.
+- Turn on the sender switch deliberately.
+
+**Next:** code review of the uncommitted diff. Then, with owner approval, commit on a feature branch and run a staging
+trial (one abandoned TEST checkout, one bulk reminder).
+
+**Paste-ready prompt:** "Session 79 fixed both recurring-collection deployment blockers on local itest (see the
+status doc). Review the uncommitted diff (migrations 20261204100000–100300, packages/payments sweep/retry, worker
+payment-sweep, web reminders + public due line). Then, if I approve, commit on a feature branch. Do not push, deploy,
+or touch staging/production without my explicit go-ahead."
+
+### Session 78 — recurring: worker grants, browser + Paystack + reminder verification, amount approval
+
+**Done**
+- Worker grants (itest): `kolekto_itest_worker` has execute on `app.open_due_collection_cycles(integer)`,
+  `app.reminder_delivery_outstanding(uuid)`, `app.open_due_scheduled_collections(integer)` only; anon/authenticated
+  have none; role is not superuser/bypassrls. The functions keep their own guards (outstanding refuses
+  anon/authenticated).
+- Second approver for amount changes (`20261203100000`, `20261203100100`, pgTAP 83): request → another officer
+  approves (cannot approve own) → applies from the next period to open; audit rows for request and approval.
+- Periods open at publish (`20261203100200`, `app.open_due_collection_periods`, pgTAP 84 11/11): publish of an active
+  recurring plan opens every period whose start has arrived (was: wait for the worker tick). Wizard warns when the
+  start is in the past ("N periods open at once…").
+- UI fixes: nested label in the end-mode radios; Periods select labelled; stale roster responses ignored; search
+  debounced; responsive roster table; status "Pending" → "Due"; Periods view warns when the community member notice
+  is not confirmed (reminders would be skipped); "Across the plan" cell stacked on phones (was overflowing the card).
+
+**Verified on itest (browser unless noted)**
+- Monthly ₦5,000 plan, start 1 Oct, due 10th, grace 5, 6 payments: summary/preview, publish → Oct/Nov/Dec opened.
+- Paystack TEST: Ada paid Nov, Dec, Oct separately; each payment marked only its own period paid; amounts from DB
+  (contribution 500000 + fees 10000 = 510000 kobo).
+- Reminders: single (Ada, Oct) email lists only October, ₦5,000, due date, pay link. Bulk (Ada + Bola, Oct) queued,
+  then Ada paid Oct before delivery → Ada `skipped: already_paid`, Bola emailed Oct/Nov/Dec, each ₦5,000 with due
+  date and overdue mark, total ₦15,000, pay link.
+- Plan edits: due 14 / grace 3 / 8 payments + amount ₦7,000 (approved by treasurer) → Oct–Dec unchanged (500000, due
+  10th, grace 5); Jan opened at 700000, due 15 Jan, grace 3. Midway joiner Chidi has January only. Frequency change
+  refused (`RECURRENCE_LOCKED`; direct table update denied).
+- Periods view desktop + iPhone 13: period select, figures, filters, search, history, bulk/single remind, no
+  horizontal overflow.
+- Checks: root `tsc --build` 0; web tsc 0; eslint clean on changed files; web vitest 631/631; worker 841/841;
+  db 24/24. pgTAP on itest: 82, 83, 84, 40 pass; full run otherwise = known baseline (14, 18, 20, 23, 34, 57, 58, 62,
+  63, 65) + 38/44 failing only from today's real itest sends in the rate-limit ledger. 38 re-run after its 1 h
+  window cleared: passes. 44 needs the 24 h bulk window to clear (bulk sends at 2026-12-01 17:08 and
+  2026-12-02 ~08:08 UTC) — not re-verified.
+
+**Blockers before deploy (owner decision)**
+1. Reminder emails can never be delivered as shipped: collection emails are send class `bulk`, whose L4/L5 caps are
+   0 (`20261024200000`, "until an operator raises them in a reviewed migration"). Deliveries defer 24 h repeatedly and
+   age out; the officer is told "Reminder sent". Verified on itest; delivery was tested by temporarily raising the
+   bulk caps on itest and restoring the exact original function (md5 checked).
+2. An abandoned Paystack checkout locks that period for the member: the `initialized` attempt keeps the
+   one-live-attempt-per-obligation index, the sweep is disabled outside `local`, and Paystack sends no webhook for
+   abandoned checkouts → `PAYMENT_IN_PROGRESS` indefinitely. Reproduced twice. Pre-existing (index since
+   `20261111100000`), affects one-time obligations too.
+
+**Other findings (not fixed)**
+- Reminder cooldown (24 h) is consumed even when delivery is skipped (e.g. notice missing).
+- One-time-collection reminder screens still say "sent" when the member notice is missing (only the recurring
+  panel warns).
+- Paystack rejects some emails Kolekto accepts (e.g. `.test`); contributor gets a generic error.
+- Public page says "9 days after each period starts"; Settings edit uses "days after start" while the wizard uses a
+  date. Single-period reminder email omits the "overdue" mark.
+- itest auth container repeatedly times out connecting to its DB under host load (restarted twice).
+- Production worker role needs the same three grants as a deploy step (migration headers list them).
+
+**itest test shortcuts used (documented, itest only):** aged `payment_reminders.created_at` by 25 h twice (trigger
+disabled inside one transaction, re-enabled, verified) to pass the cooldown; expired two stale attempts with
+`app.expire_payment_attempt` after Paystack verify said abandoned/failed; temporarily raised bulk caps (restored).
+Cleanup done: worker and web stopped, `email_sending_enabled = false`, worker role password removed.
+
+**Next:** owner decides the two blockers (open bulk sending with SES quotas, or class reminders differently; stale
+checkout release on retry), then commit on a feature branch for review.
+
+**Paste-ready prompt:** "Recurring collections were verified on local itest (see session 78 in the status doc).
+Decide the two blockers: (1) how reminder emails become deliverable — the bulk send class caps are 0; (2) how an
+abandoned Paystack checkout releases the member's period. Propose the smallest safe change for each, with a
+characterization test, on local itest only. Do not commit, push, deploy, or touch staging/production."
+
+### Session 77 — recurring collections (period management, contributor tracking, defaulters)
+
+**Done**
+- The confusing wizard text was the field label **"Due this many days into the period"** (`due_after_days`). It is
+  replaced by a "First payment due on" date with a live sentence ("Then due on the 5th of each month").
+- Owner decisions (2026-12-01): periods auto-open on schedule (worker job, supersedes §38 for recurring plans);
+  member picks the period, each payment settles exactly one period; plan edits (amount, due day, grace, end) apply to
+  periods not opened yet only, frequency and start stay locked; migration on local itest only.
+- DB (`20261202100000`, additive): `collection_recurrences.grace_days / ends_on / period_count`;
+  `collection_cycles.due_on / grace_days` (snapshot when opened); `payment_reminder_batches.cycle_key`; two indexes;
+  `app.open_recurring_cycle` (creates that period's obligations for the audience), `app.open_due_collection_cycles`
+  (worker), states/overview/roster/history readers, `app.send_recurring_payment_reminders`,
+  `app.reminder_delivery_outstanding` (send-time re-check), `app.update_recurring_plan`,
+  `app.get_member_payable_periods` (anon, same gate as member context); `create_payment_attempt` gains
+  `p_cycle_key` (24 args).
+- Worker: opens due periods each tick; a period reminder is re-checked at send time (paid → dead `already_paid`);
+  the email names the periods, amounts, due dates.
+- Web: new recurrence editor (presets, due date, grace, end, live summary, first 3 periods); Extras step removed
+  from the recurring wizard only; Settings "The plan" card with "Change the plan for future periods" + impact
+  confirmation and "Open the next period early"; detail page "Periods" view (period selector, expected / collected /
+  outstanding + progress, filters incl. "Missed 2 or more", search, table, bulk + single remind with confirmation,
+  member history); public page period picker; `PERIOD_NOT_OWED` message.
+
+**Verified**
+- pgTAP on itest: `82_recurring_period_tracking` 50/50; 02 and 13 no failures. Earlier full differential: only the
+  known 10 baseline failures (14, 18, 20, 23, 34, 57, 58, 62, 63, 65), same as without the migration.
+- `tsc --build` (root) exit 0; web `tsc --noEmit` clean; `next build` OK; web vitest 631/631; domain 290/290;
+  validation 71/71; payments 64/64; db 24/24; worker 841/841; eslint clean on changed web files.
+
+**Not verified / open**
+- No e2e or browser run of the new screens. No live Paystack run of a period payment.
+- Worker DB role grants on itest NOT executed for `app.open_due_collection_cycles(integer)`,
+  `app.reminder_delivery_outstanding(uuid)` and (from session 75) `app.open_due_scheduled_collections(integer)`;
+  only `scripts/itest/itest.mjs` lists them. Without them the worker logs and skips (feature-detected).
+- Not done: partial payments (D-19), refunds, pausing does not skip periods, overpayment roll-forward (O-11).
+- Policy flag: changing the amount after publish (future periods only) does not need a second approver; the
+  one-time-collection banner says amount changes need one. Owner to confirm.
+- Local dev DB (54322) is behind (153 migrations).
+
+**Rollback (itest):** revert the code, then the steps in the migration header (drop new functions, restore the
+23-arg `create_payment_attempt`, the previous `payment_reminder_batch_recipients` and `open_collection_cycle`, drop
+the new functions; the new columns can stay — additive, defaulted or nullable).
+
+**Next:** on local itest only, grant the worker role execute on the three functions above, then click through a
+monthly plan end to end (create → publish → period opens → member pays an older period → reminder email).
+
+**Paste-ready prompt:** "On local itest only, grant the worker DB role execute on
+app.open_due_collection_cycles(integer), app.reminder_delivery_outstanding(uuid) and
+app.open_due_scheduled_collections(integer); then run the web app against itest and walk a monthly recurring plan:
+create, publish, let the worker open periods, pay an older period from the public page, send a period reminder and
+check the email text. Report what worked. Do not commit or push."
+
+### Session 76 (end) — previous top summary
+
+**Updated:** 2026-12-01, session 76 (end) — **Images, quantity steppers, product cards and the crowdfunding
+fundraiser page implemented on `feat/frontend-redesign` (uncommitted, on top of session 75). Migrations
+20261130100000 and 20261201100000 are now APPLIED on local itest (owner approved 2026-12-01) and on nothing else —
+not dev, not staging, not production. Nothing committed, pushed or deployed.**
+
+**Applied on itest (owner approved 2026-12-01).**
+- Pre-checks: no link artifacts in `supabase-itest/supabase/.temp` (only `cli-latest`); itest copy synced from
+  `supabase/migrations/` (copied 20261126100000 — already applied in the DB, missing from the copy folder — plus
+  the two new files); SHA-256 of all 161 files identical; `migration list --local` showed exactly the two pending.
+- Applied with `npx supabase migration up --local --workdir supabase-itest` (exit 0). No reset.
+- After: schema_migrations 161, latest 20261201100000; `collection_images` and `contribution_display_choices`
+  exist; all 9 new `app.*` functions present.
+- Full pgTAP on the applied schema (each file in its own transaction): 70/80 files PASS, including 01, 02, 08, 13,
+  52, 56, 80, 81. Failing: 14, 18, 20, 23, 57, 58, 62, 63, 65 (the known 9) and 34 — test 64 there counts every
+  email delivery row in the DB and itest holds 63 left from 2026-11-25/26; it failed the same way without the new
+  migration. Not caused by these migrations.
+- Rollback on itest (needs approval): revert code first, then the steps in each migration's header, newest first.
+- Still to do from session 75: grant the worker role `execute` on `app.open_due_scheduled_collections(integer)`
+  (or run it with the operator connection) — not done.
+
+> **Update 2026-12-01 (owner asked: apply migrations to the local test DB) — supersedes "not applied" above, for
+> local itest only.** Local itest (container `supabase_db_kolekto-itest`, port 55422) now has `20261130100000` and
+> `20261201100000` applied and recorded in `supabase_migrations.schema_migrations`. They were recorded by another
+> process (CLI-split statements, i.e. `supabase migration up` style) between this session's pending check and its
+> own apply; this session's own single-transaction apply was refused on the duplicate version and rolled back in
+> full, so nothing ran twice. Stored text matches both files (comment/whitespace-normalised hash). pgTAP on the
+> applied DB: 01 4/4, 02 7/7, 08 58/58, 13 48/48, 80 19/19, 81 31/31. Local dev (54322) and both remote projects
+> untouched. **Next:** on itest only, grant the worker DB role `execute` on
+> `app.open_due_scheduled_collections(integer)` (or run that job on the operator connection), then run the
+> collection + fundraiser e2e specs. **Paste-ready prompt:** "On local itest only, grant the worker role execute on
+> app.open_due_scheduled_collections(integer), run the collection and fundraiser e2e specs, and report. Do not
+> commit or push."
+
+### Session 76 — images, quantities, product cards, fundraiser gallery / progress / activity / anonymity
+
+- **Done (why):**
+  - Images shown whole: `components/FramedImage.tsx` (object-contain on a blurred backdrop) for covers, items,
+    tickets, review panel, host previews; `components/ImageViewer.tsx` (tap-to-enlarge lightbox, gallery).
+  - Quantities: `components/QuantityStepper.tsx`; item/ticket lists are product cards (`ProductCard.tsx`) with
+    stock pills and per-order caps. Root cause fixed: the public page showed configured stock, not what is left —
+    new `app.get_public_collection_stock` uses `app.stock_remaining`; the checkout action also prices against it
+    (DB still re-checks under lock).
+  - Fundraiser gallery: table `collection_images` (≤10, own-folder URLs only, first = cover), writer
+    `app.set_collection_gallery`, host `GalleryEditor.tsx` (upload, reorder, make cover, remove; storage cleanup
+    decided server-side) in wizard + Settings.
+  - Progress: `app.get_public_collection_progress` = sum of `contributions.status='applied'` only (pending/failed/
+    duplicate excluded; >100% handled in UI). Root cause: progress was never rendered.
+  - Activity + anonymity: `contribution_display_choices` (operator-only writer, frozen once the contribution
+    exists); `app.get_public_collection_activity` names "First L." only when the giver chose to be named.
+    `allow_anonymous` was stored but unused; now enforced in action + DB (ANONYMITY_NOT_ALLOWED).
+  - Wizard bug fixed: updating a draft reset `allow_anonymous`, `allow_non_members`, `thank_you_message`.
+  - Host suggested amounts removed from fundraiser creation (kept visible only if a draft already had them);
+    contributors get ₦5k–₦100k presets + custom amount. Fundraiser timing has opening + closing dates.
+- **Verified:** web `tsc` clean; `next build` OK; web vitest 619/619 (new: `lib/fundraising.test.ts` 13,
+  `checkout-fundraiser-and-stock.test.ts` 13); lint clean on all changed files (full lint still has the 2
+  pre-existing findings in MoneyPanel.tsx / VerifyForm.tsx). pgTAP: whole suite run after both pending migrations
+  in one rolled-back transaction, diffed against a run without 20261201100000 — 81 31/31, 01 and 02 pass after
+  adding the new grants to their allowlists, every other file identical to baseline (files 14, 18, 20, 23, 34,
+  57, 58, 62, 63, 65 fail the same way in both runs under this single-transaction harness). itest unchanged
+  afterwards (159 migrations, max 20261126100000).
+- **Not verified:** Playwright e2e; manual browser/phone check; migrations on dev/staging/production.
+- **Known gaps:** no image column on tiers/packages/tickets (not built); an image uploaded then abandoned before
+  save stays in storage; donation list is off for fundraisers published before this migration until the host
+  turns it on; gifts made before it show as anonymous; refunds are not built, so progress has no reversals.
+- **Next:** grant the worker role execute on `app.open_due_scheduled_collections(integer)` on itest (owner
+  approval); run collection + checkout e2e against itest; manual phone check of fundraiser page and shop.
+- **Paste-ready prompt:** "Sessions 75–76 migrations are applied on local itest. Grant the worker role execute on
+  app.open_due_scheduled_collections(integer) on itest only, run the collection and checkout e2e specs, check the
+  fundraiser page and an item shop on a phone-width browser, and report. Do not commit or push without asking."
+
+### Session 75 — collection creation & editing flow (publish readiness, dates, numbers, rich text)
+
+- **Done (why):**
+  - Publish gate moved to one DB function, `app.collection_publish_problems`, used by `publish_collection`,
+    `transition_collection_status`, the detail page ("Continue editing" + problem list linked to the exact wizard
+    section) — so an incomplete collection of any type cannot be published by any path.
+  - Opening/closing are Lagos calendar dates (date-only inputs, stored as explicit Lagos instants, read back by
+    Lagos date in wizard and Settings; closing ≥ opening in UI and schema). Scheduled collections now open: worker
+    job `open_due_scheduled_collections` (60 s), and the public page shows "Opens on …" instead of a 404.
+  - Quantities/limits: `IntegerField` (digits only, paste-safe, range errors), readiness checks, schema maxima;
+    silent `|| 1` recurrence fallback removed in wizard and Settings.
+  - Rich text: tiptap editor (`components/RichTextField.tsx`) for every description (collection, story ×3, tiers,
+    items); stored as Markdown in the existing columns (plain text stays valid); rendered via `lib/rich-text.tsx`
+    with no HTML output and http/https/mailto links only; plain summaries for metadata, share text, lists; worker
+    announcement email strips Markdown marks.
+  - Wizard review lists unfinished steps with buttons back to them; errors scroll/focus.
+- **Verified:** web `tsc` clean; root `tsc --build` clean; `next build` OK; web vitest 593/593; worker 835/835;
+  domain 276/276; validation 67/67; pgTAP on itest (migration in a rolled-back transaction) 08 58/58, 13 48/48,
+  80 19/19. Lint: 1 error + 1 warning, both in files not touched (MoneyPanel.tsx, VerifyForm.tsx).
+- **Not verified:** Playwright e2e (not run); manual browser check of the editor on a phone; migration on any
+  persistent DB.
+- **Next:** owner reviews the diff; then apply the migration to local itest (owner-approved), give the worker role
+  `execute` on `app.open_due_scheduled_collections(integer)` (or run it with the operator connection), run e2e.
+- **Paste-ready prompt:** "Review session 75's collection-flow changes on feat/frontend-redesign. Apply
+  20261130100000 to local itest only, grant the worker role execute on app.open_due_scheduled_collections(integer),
+  run the collection e2e specs, and report. Do not commit or push without asking."
+
+### Session 74 — PR #36 CI triage and fixes (owner-approved commit + push)
+
+- **First CI run on `d86b7ac`: 5 red, 1 green.** Causes, from the job logs (none from `d86b7ac` itself; all came in
+  with `00600a2`, which had never run through CI):
+  - `typecheck and unit tests`: only `packages/db` `test/membership-pass.test.ts` — `mock.module is not a function`
+    (script lacked `--experimental-test-module-mocks`). Every other package passed.
+  - `invariants`: the 6 `app-function-reachability` findings were **false positives** — each function already has
+    `revoke all on function app.X(...) from public, anon, authenticated` in its own migration; the rule only read
+    `revoke/grant execute`.
+  - `migrations and pgTAP`: 77/78 files pass; `76` test 19 flaky — it took the "latest" attempt by
+    `order by attempted_at desc, id desc`, but every row shares `now()` and `app.uuid_generate_v7()` is random within a
+    millisecond (no counter). Fast runner → wrong row. Test bug, not product.
+  - `browser e2e` (both shards hit the 30-min timeout): (a) the CI e2e job never set `KOLEKTO_MEMBERSHIP_ID_SECRET`
+    (managed fixed/recurring payments threw ConfigError); (b) committed specs still wait for
+    `link "+ New community"` (renamed "New community" by `00600a2`). Session 69's uncommitted spec fixes cover (b), but
+    several of them need session 68's uncommitted UI.
+- **Owner decisions:** fix the linter (not a migration); land session 68 UI + session 69 specs in a **separate PR**
+  after the owner's UI review; commit and push the CI/test fixes.
+- **Commit `7663ec1`** (pushed to PR #36): CI generates `KOLEKTO_MEMBERSHIP_ID_SECRET`; `packages/db` test flag;
+  pgTAP 76 counts the `rate_limited` row; invariants accept `revoke all on function` only when the line names
+  `public`, `anon` and `authenticated` (probe-tested: `from public` alone and `from anon, authenticated` still fail).
+  Local: db 24/24, pgTAP 76 41/41 on itest, invariants all pass, `ci.yml` parses.
+- **Expected after `7663ec1`:** invariants, unit, pgTAP green; e2e stays red until the session 68/69 PR.
+
+- **Second CI run on `7663ec1`:** invariants, unit, pgTAP green. E2e: the membership-secret fix worked (managed
+  fixed/recurring payments pass); 8 tests still time out on the stale `+ New community` selector → shards cancelled.
+- **PR #37** (owner's, `test/member-removal-concurrency`): adds only `scripts/verify/member-removal-concurrency.mjs`.
+  Review note: it commits fixtures, attempts and contributions, but guards only `host` is local — not that the
+  database name starts with `kolekto_scratch`; pointed at itest `postgres` or dev (54322) it would write there.
+- **PR #38** (owner-approved: "new PR into the branch"): branch `fix/members-ids-panel-e2e` from `7663ec1`, commit
+  `288fd4f` — session 68 UI (IDs & access panel on Members; same server-side permission gates), session 69 e2e spec
+  fixes, session 66 worker test fix. 24 files. Local: root typecheck, web tsc, eslint members/settings, web vitest
+  486/486 (from `apps/web`; `npm test --workspace apps/web` from the root fails locally with "failed to find the
+  runner" — local invocation quirk, CI unaffected). Base `feat/payment-receipts-alarms`.
+
+- **PR #38 first run:** shard 2 green; shard 1 had 4 stale tests (not app bugs): mobile wizard (`openWizard` clicks
+  Collections inside the hidden `<aside>` at 390px since `00600a2`), collections (identification prefills Full name, so
+  required-validation focuses Email), contributor forge test (pre-M10 copy). Fixed in `81acae4` (test files only).
+- **PR #38 on `81acae4`: ALL 7 CHECKS GREEN** (shard 1 14m18s, shard 2 7m29s; run 45985606701).
+
+**Next (session 74 end).** Owner merges #38 into `feat/payment-receipts-alarms`, which re-runs #36 (expected green). Add the `kolekto_scratch` database-name guard to PR #37 if the owner agrees. Do not merge or deploy
+without approval. This status doc remains uncommitted.
+
+### Session 73 — owner approvals executed, final checks, staging (no commit)
+
+- **Answers the open questions in the re-check block below.** The itest apply of `20261126100000` (~16:01) and the
+  unstaging of session 68's `MembershipIdSettingsCard.tsx` deletion were done by **session 73 under explicit owner
+  approvals 2 and 3**. Both intended.
+- **Approval 3.** `git restore --staged` on the deletion only: the file stays deleted in the working tree (session 68's
+  state, ` D`), nothing reverted or committed.
+- **Approval 4.** `allowLookup` / `lookup-throttle` have no references in source, tests, configs or SQL; the only hits
+  are in the git-ignored stale dev build `apps/web/.next-qa/`. Deletion kept.
+- **Approval 2 (local itest only).** Identity checked first (container `supabase_db_kolekto-itest`, host port 55422,
+  `system_identifier` 7710278812273242151, itest-only role `kolekto_itest_worker`). Session 61 method: `psql -1`,
+  `ON_ERROR_STOP`, `lock_timeout 15s`, guard block (itest cluster, predecessor `20261125100000`, target unrecorded),
+  the migration, its `schema_migrations` row (statements = file text, md5 matches the file) in the same transaction,
+  post-check block. 2.2 s. 159 migrations. Function fingerprint `ae1043c3…` (as predicted), ACLs unchanged.
+  42 data fingerprints (all 30 financial tables, members, grants, groups, IDs, attempts, audit, queues) identical
+  before/after. On the applied schema pgTAP 79 (47), 78 (44), 76 (41), 75 (71), 07 (38), 09 (36), 10 (22) PASS —
+  79 includes archive revoking passes, restore not reviving them, group removal, checkout refusals, and Policy B (an
+  attempt created before the archive still captures, completes and is attributed). Two-session race on the committed
+  schema: `remove_member_from_group`, `set_member_groups`, `archive_member` each wait on the member row while
+  checkout's `FOR SHARE` is held. Rollback script re-verified against the applied schema in a rolled-back transaction
+  (its `begin`/`commit` stripped): back to `97d6ef10…` and 158; live itest stays applied.
+- **Approval 1 (e2e).** The existing `.next-e2e` build had the **dev** Supabase URL (`127.0.0.1:54321`) inlined in
+  the client bundle (built from a shell with `.env.local` dev values) — not usable. Rebuilt `.next-e2e` with the
+  launch.json itest values (client → 55421 only; server's `54321` only in the config guard's error text), 89 s, min
+  406 MB free. `next start -p 3010`, then `contributor.spec.ts -g "a managed collection" --workers=1 --retries=0`:
+  **1 passed (3.1 min)**, min 267 MB free, server stopped. Created: 1 attempt (`fake`, `initialized`), 0
+  contributions, 6 queue messages 3320–3325 (member.create ×4, collection.publish, payment.initialized), all one
+  community "E2E Contributor 1795705705280" created in the run, actor a test account. Every pre-existing row of the 11
+  touched tables hashes exactly as before the run; ledger, contributions, settlements, withdrawals, transfers,
+  reconciliation and fees unchanged.
+- **Queue archive (approved).** One transaction: exclusive lock, guard (exactly ids 3320–3325, unread, that community,
+  archive 70), `pgmq.archive('notification_events', [3320..3325])` → 6, post-check (payload md5s identical). After:
+  queue 0, held 0, archive 76, the original 70 still id-set md5 `bec91cc2…`, 0 null payloads.
+- **Final checks.** `client-ip.ts` reads only the header its mode names; every failure returns `ok:false`; no
+  `x-real-ip`, first-entry or "unknown" fallback. No task diff touches amounts, fees, capture, settlement, ledger,
+  withdrawals, transfers or reconciliation. Secret scan of the staged set clean.
+- **Staged (no commit):** see the session 73 report in chat; this status doc, session 66's worker test fix, session
+  68/69 work and `supabase/pending-migrations/` are **not** staged.
+
+### Session 67 (re-check after a context reset) — full pgTAP differential, extra findings
+
+- **Full pgTAP suite, current schema vs `begin; <Phase 3 migration>; <test>; rollback`** (all 78 files, local itest).
+  The only file whose results change is 79 (6 asserts fail without the migration, all 47 pass with it). Callers of the
+  four functions (07, 09, 10, 75, 78) pass both ways. 10 other files (14, 18, 20, 23, 34, 57, 58, 62, 63, 65) fail
+  **identically in both runs**: their assertions count rows globally ("ledger is empty", "no email delivery row") and
+  itest holds residual rows from earlier worker/e2e runs (e.g. 173 ledger entries, 42 deliveries). Environmental and
+  pre-existing; not re-checked on a clean database because resetting itest is not allowed.
+- **Rollback script commits.** `docs/phase-4/member-removal-lock-hardening-rollback.sql` contains its own
+  `begin`/`commit`. Run unmodified inside a test transaction, its `commit` committed that transaction on itest: the
+  Phase 3 migration followed by the rollback script. Net effect verified zero: the four function definitions, comments,
+  ACLs and owners hash exactly as before (`97d6ef10…`), no row written, 158 migrations, queue 0 / archive 70 (same
+  md5), 32 attempts / 20 contributions / 36 validation attempts. Lesson: strip its `begin`/`commit` when testing it.
+- **Invariants (`npm run invariants`): 6 violations, all pre-existing** in migrations committed in `00600a2`
+  (`app-function-reachability` at creation lines in `20261123100100`, `20261123120000`, `20261123130000`). On itest
+  none of the 7 flagged functions is executable by `anon` or `authenticated` (revoked later), so no live exposure.
+- **`packages/db` unit test**: `test/membership-pass.test.ts` fails under `npm test` because the script lacks
+  `--experimental-test-module-mocks` (`mock.module is not a function`); with the flag 18/18 pass. Pre-existing
+  (`00600a2`). Other packages: config 75/75, payments 64/64, worker 825/825, domain 269/269, web vitest 486/486;
+  tsc clean on config, web, worker, payments.
+- **Phase 3 migration is now APPLIED on local itest — not by session 67.** Between ~16:00 and 16:05 something outside
+  this session applied `20261126100000` through the migration tool (row in `supabase_migrations.schema_migrations`;
+  159 migrations; function fingerprint `ae1043c3…`, identical to what the repo file produced in session 67's
+  rolled-back test). Data unchanged (queue 0 / archive 70 same md5, 32/20/36). On the applied schema pgTAP 78 (44),
+  79 (47), 07 (38), 09 (36), 10 (22) PASS. If this was not intended, the rollback is
+  `member-removal-lock-hardening-rollback.sql` + deleting the version row — owner decision; not done.
+- **Git index changed outside this session**: session 68's staged deletion of
+  `settings/MembershipIdSettingsCard.tsx` is no longer staged (now an unstaged ` D`); the index is empty. Not done by
+  session 67 — confirm it was intended.
+- **Checklist**: `docs/deployment/m10-rollout-checklist.md` gained notes on key rotation (rotating
+  `KOLEKTO_MEMBERSHIP_ID_SECRET` invalidates every issued membership ID), the pending-migration version ordering, an
+  operational-readiness item, and the exact audit table (`public.audit_logs`).
+
+### Session 67 (end) — Phase 4 regression, Phase 5 checklist, Phases 6–8 review and release decision
+
+- **Tier 1.** Config package rebuilt; web `tsc --noEmit` PASS. ESLint on the 8 task web files PASS; full web lint
+  1 error + 1 warning, both pre-existing and unchanged (`MoneyPanel.tsx:422` from `9f05892`, `VerifyForm.tsx:72`;
+  neither file modified). `npm audit`: 0 critical / 0 high / 9 moderate, all dev tooling (typescript-eslint,
+  minimatch, esbuild dev server, fast-uri); Next.js no longer listed.
+- **Tier 2.** Web vitest 486/486 (28 files), config 75/75, worker 825/825, payments 64/64.
+- **Tier 3 (pgTAP, local itest).** Current schema: 75 (71), 76 (41), 77 (41), 78 (44) PASS. With the Phase 3
+  migration applied **inside the test's own transaction** (`begin; <migration>; <test>` → the test's rollback undoes
+  it): 79 (47), 78, 76, 75, 07 (38), 09 (36), 10 (22) PASS — every test file that calls the four changed functions.
+- **Two-session race (new, rolled back).** Session A held checkout's exact `FOR SHARE` on an existing itest member.
+  Session B, `lock_timeout 2s`: current `remove_member_from_group` **completed** while A held the row (the race window
+  is real); with Phase 3, `remove_member_from_group`, `set_member_groups` and `archive_member` all **waited** (lock
+  timeout on the member row). Not covered: `restore_member` (needs an archived fixture; pgTAP 79 covers it
+  structurally).
+- **Rollback verified.** In one rolled-back transaction: P3 → `member-removal-lock-hardening-rollback.sql` (its own
+  `begin`/`commit` stripped in a temp copy) → definitions, comments and ACLs back to the exact pre-P3 hashes.
+- **Tier 4.** Worker integration lane `--without-smtp` 49/49 (7 of 11 files; 4 SMTP files withheld as designed).
+- **Tier 5 NOT RUN.** Managed-checkout browser e2e needs a dev server + browser (RAM) and adds ~6 queue messages that
+  would need archive approval.
+- **itest unchanged after everything:** functions fingerprint `97d6ef10…`, 158 migrations (`20261126100000` not
+  recorded), `notification_events` queue 0 / archive 70 / held 0, 36 validation attempts.
+- **Phase 5.** New [`docs/deployment/m10-rollout-checklist.md`](../deployment/m10-rollout-checklist.md): preconditions,
+  order (both migrations, then web with `KOLEKTO_CLIENT_IP_SOURCE` set; never web first), staging checks, 48 h
+  watch list, per-part rollback, production blockers.
+- **Phase 6 review findings.** `client-ip.ts` is the only reader of proxy headers in `apps/`. M10 checkout locks
+  members → grants; Phase 3 removal paths lock members first too: no lock-order cycle. `supabase/pending-migrations/`
+  is untracked and contains a byte-identical stale copy of the applied `20261123130000` — must never be staged.
+- **Correction to the session 69 block below.** The missing `KOLEKTO_MEMBERSHIP_ID_SECRET` in session 69's e2e server
+  is **not** caused by Phase 2: the removed `callerAddressHash()` already called `loadMembershipIdSecret()` (see the
+  diff of `membership-pass-helpers.ts`), so a server without the secret failed identically before. The e2e configs in
+  `.claude/launch.json` inject it from `.claude/itest-membership-secret.local` (as in session 65); `.env.local` keeps
+  it empty by design. Local `KOLEKTO_ENV=local`, so `KOLEKTO_CLIENT_IP_SOURCE` may stay empty locally.
+- **Phase 7 (not staged).** The index already holds session 68's staged deletion of
+  `settings/MembershipIdSettingsCard.tsx`; staging this task's files would mix them, and staging was not authorised.
+  Exact task file list and command are in the session 67 final report (chat) and repeated in the prompt below.
+
+### Session 69 — E2e validation of session 68 UI reshuffle (selector fixes only)
+
+- **Ran.** `member-identity.spec.ts` 1/1 PASS (1 min). `invitations.spec.ts` 2/2 PASS (3.2 min). Both exercise the new
+  "IDs & access" button, "Save member ID format", sidebar navigation, and the "Member profile" dialog after the split.
+- **contributor.spec.ts** 4/5 fail, **collections.spec.ts** not completed — all failures are
+  `KOLEKTO_MEMBERSHIP_ID_SECRET` missing from the e2e server env. The session 67 Phase 2 changes added this required
+  variable but it was never set in `.env.local` for the e2e build. This is a **session 67 config gap**, not a session 68
+  selector issue. The page shows "Something went wrong. Please try again." (a ConfigError thrown by
+  `loadMembershipIdSecret()`) instead of the expected "We couldn't find a member with this ID." or the new
+  "Membership ID checks are temporarily unavailable." message. Fix: add `KOLEKTO_MEMBERSHIP_ID_SECRET=<any 32+ char
+  value>` to `.env.local`. **Not applied** (session 68 scope is selector fixes only).
+- **Pre-existing selector fixes applied to the four session-68 specs:**
+  - `"+ New community"` → `/^(\+ )?New community$/` (the `00600a2` overview redesign changed the link to use an
+    `aria-hidden` icon; the accessible name is now just "New community"). Fixed in `member-identity.spec.ts` and
+    `invitations.spec.ts`. Other specs (`audience`, `auth-community-member`, `collection-creation`, `collection-types`,
+    `field-deletion-safety`, `groups`, `mobile-wizard`, `onboarding`, `post-publish-reminders`, `references-and-exports`)
+    have the same stale selector — not touched (out of scope).
+  - `getByRole("link", { name: "Members" })` → `sidebarLink(page, "Members")` (the overview page now has three links
+    matching "Members": sidebar, invite shortcut, stats card). Fixed in `member-identity.spec.ts` and
+    `invitations.spec.ts`. Same issue in `audience`, `auth-community-member`, `collection-types`,
+    `field-deletion-safety`, `groups`, `post-publish-reminders` — not touched.
+- **Verified.** Web `tsc` PASS (session 68, still current). Web vitest 391/391 (session 68, still current).
+
+**Next (needs the owner, as of session 73).** (1) Review the 20 staged files (`git diff --cached`); decide whether
+this status doc joins the commit (left unstaged: it also holds session 68/69 report blocks). (2) Approve a commit on
+`feat/payment-receipts-alarms` (or a new branch) and, separately, a push/PR. The PR must state the deployment
+blockers: Vercel forwarded-IP gate pending until the first staging deploy; AWS production proxy architecture and
+`KOLEKTO_CLIENT_IP_SOURCE` unresolved; production membership-ID checks and managed checkout stay off until
+`production.md` §5 passes. (3) Separately: session 66's worker test fix, session 68 UI work, session 69 e2e fixes each
+need their own commit. (4) Pre-existing, not this task: `MoneyPanel.tsx:422` lint error, 6 `invariants` violations
+from `00600a2`, `packages/db` test-runner flag, 10 pgTAP files failing on residual itest rows.
+
+**Paste-ready prompt for the next session:**
+
+> Session 74. Read the "Session 73" block in docs/phase-4/payment-integration-status-2026-11-12.md. The security
+> hardening is committed (`d86b7ac`), pushed, and open as PR #36 → main. Check `gh pr checks 36`; for each failing
+> job, read its log and report the cause with evidence — if `invariants` fails only on the known 00600a2
+> app-function-reachability findings, report and ask the owner (fix-forward migration vs allowlist); do not change
+> code without approval. Do not merge, deploy, or touch hosted environments. Session 66/68/69 work and this status
+> doc remain uncommitted; leave them alone unless asked.
+
+### Session 67 (continued) — Phase 2 implemented: central client-IP resolver (owner-approved design)
+
+- **Fix.** `apps/web/lib/client-ip.ts` is now the only code that reads proxy headers. Source from
+  `KOLEKTO_CLIENT_IP_SOURCE` via `loadClientIpSource()`/`parseClientIpSource()` (`packages/config/src/env.ts`):
+  `local` (KOLEKTO_ENV=local only; default there), `vercel` (`x-vercel-forwarded-for`, one address), `xff-hops:1..3`
+  (Nth X-Forwarded-For entry from the right). Staging/production: unset/invalid/local → ConfigError. Normalisation:
+  IPv4 strict, ports/brackets stripped, zone ids refused, IPv4-mapped → IPv4, IPv6 keyed by /64; identity
+  `ip4:<a>` / `ip6-64:<p>::/64`, hashed with the existing `hashClientAddress`. Any failure → `{ok:false, reason}`;
+  `startMembershipPass` then returns `{valid:false, unavailable:true}` **without calling SQL**; the action and
+  `membership-id-flow.ts` show "Membership ID checks are temporarily unavailable…". Logs: `client_ip.unresolved` with a
+  reason code only. `lib/lookup-throttle.ts` deleted (no callers since `00600a2`; working-tree deletion, not staged).
+- **Docs.** `.env.example` (new variable), `docs/deployment/staging.md` §3a (Vercel value, behaviour, **verification
+  gate** with forged headers + `count(distinct ip_hash)`), new `docs/deployment/production.md` (**PENDING**; candidate
+  architectures, mandatory origin restriction, decision needed, verification gate, misconfiguration table, rollback).
+- **Tests (sequential, local only).** config 75/75 (+12 new); `client-ip.test.ts` 87/87 (new); scoped web set 6 files
+  172/172; full web vitest **486/486** (28 files; 391 baseline + 95 new); payments 64/64; worker 825/825; `tsc` config,
+  worker, payments, web PASS (web after `tsc --build packages/config` refreshed the git-ignored `dist` declarations);
+  eslint on the 8 changed web files PASS; full web lint unchanged from baseline (pre-existing `MoneyPanel.tsx:422`
+  error + `VerifyForm.tsx:72` warning).
+- **Real-SQL check (local itest, one transaction, ROLLED BACK; table count 36 → 36).** Real resolver + real hash for
+  11 requests with different forged XFF/X-Real-IP (vercel mode): 1 bucket, 10 counted failures, 11th `rate_limited`.
+  The removed parser on the same requests: 11 buckets, never limited. itest after: 158 migrations, queue 0, archive 70
+  (same md5), attempts/contributions 32/20, non-fake 0.
+- **Not done / pending.** Vercel staging verification gate (after first deploy). AWS production value (architecture
+  not confirmed; no production value set). Browser e2e not run (Phase 4). Note: the hash input changed, so existing
+  15-minute per-IP windows restart once on deploy.
+
+**Next (needs the owner).** Review the Phase 2 diff. Then Phase 3 (membership removal vs checkout race) investigation.
+
+**Paste-ready prompt for the next session:**
+
+> Session 69. Read the session 67 blocks in docs/phase-4/payment-integration-status-2026-11-12.md. Phases 1 (Next
+> 16.4.5) and 2 (client-IP resolver) are implemented and uncommitted. Start Phase 3: map the membership removal vs
+> checkout lifecycle from code and SQL, explain the race window with evidence, and present business-rule options —
+> no code or migration until approved. Local itest read-only, no commit/push/stage. Leave session 68's files alone.
+
+### Session 68 — Settings and Members UI: "IDs & access", Public page and officer permissions moved (UI only)
+
+- **Done.** Owner asked to tidy the Settings page. (1) **Public page** moved from the top of Settings into the
+  **Profile** tab (below the profile form). (2) **Extra officer permissions** moved into the **Team** tab (after
+  Officers) and redesigned: one row per officer (initials, role), permissions as removable chips, empty state, and a
+  "Grant a permission" footer that disables a duplicate grant. (3) The two member ID systems now live together on the
+  **Members page** under a new **"IDs & access"** button/dialog (`members/MemberIdsPanel.tsx`): **Member ID**
+  (KWASU/0021, everyone, not secret — moved out of the "Member profile" dialog, which now holds only member fields) and
+  **Private membership ID** (IDS/K7P9Q, on/off, issue to members without one — moved out of Settings;
+  `settings/MembershipIdSettingsCard.tsx` deleted). Data loading moved from `settings/page.tsx` to `members/page.tsx`
+  with the same permission gates; `saveMembershipIdSettingsAction` now revalidates `/members` instead of `/settings`.
+- **Why.** Owner request: Settings was crowded at the top, and two things both called "ID" were in different places.
+- **Unchanged.** Server actions, SQL, permissions, member detail page, contributor form, exports and the "Member ID"
+  label used there.
+- **Verified.** Web `tsc` PASS; eslint on changed files PASS; web vitest 391/391. **Not run:** browser e2e. Four e2e
+  files updated for the new selectors (`member-identity`, `contributor`, `invitations`, `helpers/membership-id.ts`)
+  but not executed.
+- **Next.** Owner looks at Members → "IDs & access" and Settings → Profile/Team in the browser; run the e2e lane for
+  the four changed files when RAM allows. Then Phase 2 (below) after the hosting/proxy answer.
+
+**Paste-ready prompt for the next session:**
+
+> Session 69. Read the session 68 and 67 blocks in docs/phase-4/payment-integration-status-2026-11-12.md. The
+> Settings/Members UI reshuffle (session 68) is uncommitted: run the e2e specs member-identity, contributor,
+> invitations and any spec using helpers/membership-id.ts against local itest, fix only selector breakage, then wait
+> for my review. Phase 2 still needs my hosting/proxy answer. No SQL/migration change, no commit/push, no DB writes.
+
+### Session 67 (continued) — Phase 2: platform research and final design (no code change; waiting for confirmation)
+
+- **Owner decision:** staging on **Vercel**, production on **AWS** (architecture not chosen yet).
+- **Vercel** (vercel.com/docs/headers/request-headers): `x-forwarded-for` = "the public IP address of the client";
+  behind a proxy Vercel overwrites it and does not forward external IPs, "to prevent IP spoofing". `x-real-ip` and
+  `x-vercel-forwarded-for` are "identical to the x-forwarded-for header"; `x-vercel-forwarded-for` is the one a proxy in
+  front of Vercel cannot overwrite. `@vercel/functions` `ipAddress()` reads `x-real-ip` (unpkg source). Firewall docs:
+  Vercel evaluates "the IP address that connects directly to Vercel", preview domains included. **Not documented:**
+  overwrite of a client-sent value when no proxy is in front, single value vs list, any origin path that skips the edge.
+  → must be verified on staging.
+- **AWS** (ALB `x-forwarded-headers`, CloudFront custom-origin behaviour, `restrict-access-to-load-balancer`, NLB
+  target-group attributes): ALB default `append` adds the address it sees as the **rightmost** entry and keeps client
+  entries on the left (`routing.http.xff_header_processing.mode`; optional `xff_client_port` adds `:port`; IPv6 appended
+  in `[brackets]`). CloudFront appends the viewer IP at the end, so CloudFront → ALB gives
+  `…client entries, viewer, edge`. `CloudFront-Viewer-Address` (`ip:port`) needs an origin request policy; spoof handling
+  undocumented. NLB adds no HTTP header (socket address or Proxy Protocol v2, which server actions cannot read). Amplify
+  SSR docs say nothing about client IP. XFF entries are trustworthy only "if added by systems that are properly secured
+  within the network" → the origin must be reachable only through the trusted chain.
+- **Design (proposed):** `KOLEKTO_CLIENT_IP_SOURCE` = `local` (only with `KOLEKTO_ENV=local`, default there) | `vercel`
+  (`x-vercel-forwarded-for`, single IP) | `xff-hops:N` (N = 1–3 trusted appending proxies; client = entry N from the
+  right). Staging/production: unset, invalid, missing or malformed → fail closed (generic "temporarily unavailable", no
+  DB call, redacted log with a reason code only). IPv6 keyed by /64. Hash input `ip4:<addr>` / `ip6-64:<prefix>` via the
+  existing `hashClientAddress`. `lookup-throttle.ts` deleted (no code callers). No SQL change.
+- **Working tree:** session 68's UI changes (members/settings pages, 4 e2e specs, and a **staged** deletion of
+  `settings/MembershipIdSettingsCard.tsx`) are not this task's and stay untouched. Phase 2 files do not overlap them.
+
+### Session 67 (continued) — Phase 2: forwarded-IP investigation (read-only)
+
+- **Only one live IP-based limiter.** `validateMembershipIdAction` (`app/[communitySlug]/[collectionSlug]/actions.ts:206`,
+  anonymous server action) → `startMembershipPass` → `callerAddressHash()` (`lib/membership-pass-helpers.ts:94-100`) →
+  HMAC of the address → `app.validate_membership_id(collection, id, ip_hash)`. The SQL limits (live itest definition):
+  per `ip_hash` 10 failures or 30 attempts / 15 min; per collection 200 failures / 1 h; per community 1000 failures /
+  24 h (the last two lock out every member and write `membership.validation_lockout`).
+- **Second copy, dead code.** `lib/lookup-throttle.ts:28-32` (`allowLookup`) parses the same way; its only caller
+  (`findMemberAction`) was removed in `00600a2`. No endpoint uses it.
+- **Parsing (both copies):** first `x-forwarded-for` entry, else `x-real-ip`, else `"unknown"`; no validation or
+  normalisation. **Next.js 16.4.5 (`next/dist/server/base-server.js:604`) sets `x-forwarded-for` from the socket only
+  when the header is absent (`??=`)**: a client-sent value passes through untouched, and server actions have no access to
+  the socket address. So with `next start` exposed directly, or behind any proxy that appends, the client chooses the key.
+- **Bypass:** a new `X-Forwarded-For` per request = a new `ip_hash` per request, so the per-IP layer never triggers. One
+  client can then spend the collection's 200 failures/hour in seconds and lock out every member of that collection (and
+  the community at 1000/24 h). Without spoofing, one address gets 40 failures/hour.
+- **Not IP-based (checked):** withdrawal OTP (per user, in SQL); Supabase Auth login/OTP (browser → Supabase directly,
+  Supabase's own limiter); webhooks (signature-verified, no IP use); `audit_logs.ip_address` (no caller passes it).
+  Gap noted, out of scope: `create_payment_attempt` / checkout has no rate limit of any kind.
+- **Proxy trust boundary: cannot be derived from the repo** (no hosting platform, `docs/deployment/staging.md:84`).
+  Proposal (in chat): central `lib/client-ip.ts` + `KOLEKTO_CLIENT_IP_SOURCE` (`none` | `xff-hops:N` | `header:<name>`),
+  required in staging/production, IPv6 keyed by /64, fail closed when unresolvable. No SQL or migration change.
+
+### Session 67 (continued) — Phase 1: Next.js 16.4.5 installed and validated
+
+- Backups of the pre-upgrade `package-lock.json` and `apps/web/package.json` kept in the session scratchpad.
+- `npm install next@16.4.5 --workspace apps/web --no-fund`: exit 0, 8 min (low RAM, 330–450 MB free), "changed 3
+  packages". Diff: `apps/web/package.json` `^16.4.2` → `^16.4.5`; lockfile **11 entries only** — `next`, `@next/env`,
+  8 `@next/swc-*` (version/resolved/integrity) and the `apps/web` dependency spec; all resolved from
+  `registry.npmjs.org`; no other line changed. `npm ls next` → 16.4.5, `@next/env` 16.4.5.
+- Validation (sequential): web `tsc` PASS (0 errors); web lint unchanged from baseline (the same pre-existing
+  `MoneyPanel.tsx:422` error + `VerifyForm.tsx:72` warning, nothing new); web vitest **391/391** (27 files).
+- Build: `NEXT_DIST_DIR=.next-e2e npm run build --workspace apps/web` with the itest overrides (55421/55422, provider
+  `fake`, PAYSTACK_*/EMAIL_*/production ref set to empty — `@next/env` keeps an existing empty process value over
+  `.env.local`). "Next.js 16.4.5 (Turbopack)", compiled in 2.0 min, exit 0, 246 s, no upgrade-nudge stop this time.
+  Output: client chunks hold `127.0.0.1:55421` and no `54321`; M10 `MEMBER_PROOF_MISMATCH` present; the local Paystack
+  key value is absent (the only `sk_test_` hits are the adapter's prefix checks).
+- Smoke (`kolekto-web-e2e-itest`, `next start -p 3010`, then stopped): `/` 200, `/login` 200, `/communities` 307 →
+  `/login?next=…`, security headers present. With a junk Supabase auth cookie the middleware cleared it (`Max-Age=0`)
+  and **no `x-middleware-set-cookie` header** appeared in any response. Only server error logged: the probe's own
+  `/_next/image?url=/favicon.ico` 404 (no such file).
+- `npm audit`: **Next.js no longer listed**. 9 moderate, 0 high, 0 critical (was 10); the rest are the pre-existing dev
+  tooling items (esbuild 0.21.5 in the worker, fast-uri, minimatch, typescript-eslint chain).
+- itest after (read-only): 158 migrations, queue 0, archive 70 (same md5), attempts/contributions 32/20, non-fake 0.
+- **Not run:** the managed-checkout Playwright test. It writes an attempt and ~6 queue messages, which would make the
+  Phase 4 lane preflight need another archive approval; it is scheduled for Phase 4 after the lane instead.
+- Note: a Next server not started in this session (pid 7560, `start-server.js`, port 3000, `.next`) was running
+  before the install and still runs the old in-memory 16.4.2 code until the owner restarts it. Left alone.
+- Rollback: `git checkout -- apps/web/package.json package-lock.json`, then `npm install`.
+
+### Session 67 (continued) — Phase 1: Next.js advisory investigation (read-only)
+
+- Installed: `next@16.4.2`, only in `apps/web` (spec `^16.4.2`); React/React-DOM 19.3.0; Node 22.12.0.
+- `npm audit`: 10 moderate, 0 high, 0 critical. Next.js has 7 advisories, all moderate, all `<= 16.4.4`, all with
+  first patched version **16.4.5** (GitHub advisory API + the official `v16.4.5` release notes, a security-only release
+  published 2026-11-03). `16.4.6` (2026-11-09) is a backport release with behaviour changes (route-handler response
+  compression, Turbopack GC) and no security fixes.
+
+| Advisory | What | Kolekto exposure (from code) |
+|---|---|---|
+| GHSA-mfr8-8qww-v76h | `'use cache'` via `unstable_cache()` root-param leak | None: no `'use cache'`, `unstable_cache`, root params |
+| GHSA-vc7v-qv4w-wrv8 | nested `'use cache'` root-param leak | None (same) |
+| GHSA-rhh4-g77r-r9qj | `'use cache'` with binary args | None (same) |
+| GHSA-vvgp-ww4w-46vf | Cache Components fallback-shell poisoning | None: no `cacheComponents` |
+| GHSA-pc58-hwjq-p385 | route handlers returning a fetched upstream response unchanged | None: the 6 route handlers make no `fetch` and return their own responses |
+| GHSA-f3mh-rxg3-f5g2 | HttpOnly cookies set via `NextResponse` on Edge route handlers leak in `x-middleware-set-cookie` | Low: no Edge route handlers; httpOnly cookies (contributor session, membership pass) are set in Node server actions. `middleware.ts` (Edge) only sets Supabase SSR cookies |
+| GHSA-7qx7-33qx-rqx2 | `/_next/image` processes SVG with `dangerouslyAllowSVG: false` | Low: endpoint exists under `next start`, but no `images` config (no remote sources) and `next/image` is unused |
+
+- Not exploitable as described in Kolekto today, but the vulnerable code ships, and the fix is a patch release.
+- Dependency delta 16.4.2 → 16.4.5: same dependency set; only `next`, `@next/env` and the 8 optional `@next/swc-*`
+  binaries change version. Same engines (`node >= 20.9.0`) and React peer range. `eslint-config-next` 16.3.5 is
+  separate and unaffected.
+- Other audit findings, out of scope: `esbuild 0.21.5` (worker devDependency, dev-server advisory), `fast-uri`,
+  `minimatch`, `typescript-eslint` chain — all moderate, dev tooling.
+
+### Session 67 — Phase 0 preflight and baseline (read-only)
+
+- **Git:** `feat/payment-receipts-alarms` @ `a19fe49`, level with `origin`. Modified: the session 66 test fix
+  (`payments-orchestrator.integration.test.ts`, +4/−2) and this doc. Untracked: `supabase/pending-migrations/` with two
+  files. `20261123130000_member_id_lookup.sql` is byte-identical to the committed copy in `supabase/migrations/`;
+  `20261123120100_membership_id_plaintext_finalize.sql` is not applied and stays out of scope. An old stash exists
+  (`stash@{0}`, m8.1 branch), untouched. Nothing staged.
+- **itest (read-only transaction, `docker exec supabase_db_kolekto-itest`, host port 55422):** 158 migrations,
+  `kolekto_itest_worker` role present, queue 0, archive 70 (md5 `bec91cc2a9d008040f4af30b90f80293`, same set),
+  attempts/contributions 32/20, non-fake attempts 0. `app.create_payment_attempt(… 23 args)` and
+  `app.validate_membership_id(uuid,text,bytea)` present.
+- **Environment caution:** the shell (and every `.env.local`) points at the **dev** stack (54321/54322), and the
+  `.env.local` files hold a Paystack **test** key (`sk_test_…`, no live keys) with
+  `KOLEKTO_LOCAL_PAYMENT_PROVIDER=paystack_test`; the worker's has `PAYSTACK_TRANSFERS_ENABLED=true`. Any itest run must
+  override these explicitly (as `.claude/launch.json` `kolekto-web-itest`/`kolekto-web-e2e-itest` and `.env.itest` do):
+  set PAYSTACK_* to empty (not unset — Next would refill them from `.env.local`), provider `fake`. Service-role key is
+  the local `supabase-demo` key. `KOLEKTO_PRODUCTION_PROJECT_REF` is empty.
+- **Resources:** 8 GB RAM, 1.1–1.6 GB free during the run; Docker 29.9.2 up; itest and dev stacks both healthy.
+- **Baseline (no changes made):** web `tsc` PASS (19 s); worker `tsc` PASS; payments `tsc` PASS; payments unit 64/64;
+  worker unit 825/825; web vitest 391/391 (27 files, single worker). Web lint **FAIL — pre-existing, unrelated**:
+  1 error `react-hooks/set-state-in-effect` at `MoneyPanel.tsx:422` (from `9f05892`) + 1 warning `VerifyForm.tsx:72`.
+- **Scouting for Phase 2:** IP parsing is duplicated in `apps/web/lib/lookup-throttle.ts:30-31` and
+  `apps/web/lib/membership-pass-helpers.ts:96-97` (both take the first `x-forwarded-for` value, then `x-real-ip`, then
+  `"unknown"`). `docs/deployment/staging.md:84` says **no hosting platform has been chosen**, so the proxy trust
+  boundary cannot be derived from the repo; it needs an owner decision.
+
+**Next (needs the owner).** Confirm the Phase 2 design (modes, `vercel` header, IPv6 /64, `lookup-throttle.ts`
+deletion, fail-closed message). AWS production value stays pending until the AWS architecture is chosen. Then implement.
+
+**Paste-ready prompt for the next session:**
+
+> Session 68. Read the session 67 blocks in docs/phase-4/payment-integration-status-2026-11-12.md. Phase 1 is done
+> (Next 16.4.5, uncommitted). Phase 2 design confirmed: [owner adjustments]. Implement `apps/web/lib/client-ip.ts`,
+> `loadClientIpSource()` in packages/config, migrate `membership-pass-helpers.ts`, delete `lookup-throttle.ts`, docs,
+> tests. No SQL/migration change, local only, no commit/push/stage. Leave the other task's members/settings/e2e changes
+> (including its staged deletion) untouched.
+
+### Session 66 — stale assertion fixed (test only), worker lane 49/49
+
+- Pre-checks: branch `feat/payment-receipts-alarms` @ `a19fe49`; tree = status doc + untracked
+  `supabase/pending-migrations/` only; itest 55422 (158 migrations, itest worker role); queue 0; archive = the approved
+  70 (md5 `bec91cc2…`); 1.13 GB available.
+- Contract (read, not guessed): `orchestrator.ts:186` sends `callbackUrl` = `<origin>/<community>/<collection>/payment/callback`
+  with no query, and passes `reference` separately. The provider appends `trxref`/`reference` on redirect
+  (Paystack; the fake checkout does the same at `fake-checkout/actions.ts:30-31`). `callback/page.tsx` reads either.
+- **Test-only change** (`apps/worker/test/integration/payments-orchestrator.integration.test.ts:154-159`, uncommitted):
+  `assert.match(…\?reference=…$)` → exact `assert.equal` on the bare callback URL, plus
+  `assert.equal(initializeCalls[0].reference, started.reference)`. No other file changed. Worker `tsc --noEmit` PASS
+  (includes `test/**`).
+- **Lane:** `npm run test:integration --workspace apps/worker -- --without-smtp`: **49/49 pass, 0 fail, 0 skipped**,
+  36 s, min 1.17 GB available, ~310 MB peak. All 7 per-flow tests pass (fixed, open, tiered, items, ticketing,
+  fundraiser, recurring). They now verify the amount lock, pending before pay, completed after pay, the contribution
+  amount/total charged, `contribution.member_id = flow.memberId` (managed fixed + recurring, checked out with an issued
+  pass), lines, stock converted, obligation paid, attendee names, and capture exactly once (second callback → same
+  contribution, count 1). 4 SMTP/worker-runtime files withheld by design.
+- After: queue 0, archive 70 (unchanged), attempts/contributions 32/20, non-fake 0.
+
+**Not covered (not M10 blockers):** pressing Pay in the browser (capture is covered by the lane); a refused-proof
+(MEMBER_PROOF_*) browser path (pgTAP 78 + vitest); the 4 withheld lane files; the 9 data-dependent pgTAP files on a
+clean DB. **Open:** Next.js 16.4.2 security advisory (upgrade = own change).
+
+**Next (needs the owner).** (1) Decide on committing the test fix and the session 64–66 doc updates. (2) Plan the
+Next.js security upgrade. (3) M10 staging rollout is still gated by the session 62 findings (x-forwarded-for, group-removal
+serialisation, officers must issue membership IDs before managed collections can take payments).
+
+**Paste-ready prompt for the next session:**
+
+> Session 67. Read the session 66 block in docs/phase-4/payment-integration-status-2026-11-12.md. M10 is validated on
+> local itest (lane 49/49, browser managed checkout 1/1). [Owner: say whether to commit the test-only assertion fix
+> and doc updates on feat/payment-receipts-alarms, and whether to open a PR.] No migration, no staging/prod, no
+> dependency upgrade in this session.
+
+### Session 65 (end) — queue archived, worker lane run
+
+- **Archive (owner-approved, itest port 55422 only).** Re-confirmed beforehand: 158 migrations, itest-only
+  `kolekto_itest_worker` role, queue 70 / 0 read / 64 old (≤2030, same types and timestamps as session 64) + 6 new
+  (2684–2689) / 0 unexpected / archive 0, id-set md5 `bec91cc2a9d008040f4af30b90f80293`. One transaction
+  (`lock … in exclusive mode`, guard DO block, `pgmq.archive('notification_events', <70 ids>)`, post-check DO block,
+  commit). NOTICE "archived 70, queue now 0, archive now 70 (same id set)". Independent read-only check: queue 0,
+  archive 70, same md5, 0 null payloads, attempts/contributions unchanged (32/20). Not exactly undoable (pgmq has no
+  unarchive; rows are preserved in `pgmq.a_notification_events`).
+- **Lane:** `npm run test:integration --workspace apps/worker -- --without-smtp` (7 files, `--test-concurrency=1`).
+  36 s, 1.47 GB minimum available, ~260 MB peak. **49 tests: 42 pass, 7 fail, 0 skipped.** communication-policy,
+  processor, rate-limit, send-claim, sender and suppression all PASS. payments-orchestrator: tests 8–11 PASS (declined/
+  abandoned/mismatched/unanswered; checkout-key resume; sweep on the managed `fixed` flow with an issued pass:
+  captured → completed → member's obligation paid; payer emails). All 7 per-flow tests FAIL at line 154.
+- **Cause of the 7 failures (not M10):** `c046c41` (2026-11-16) removed `?reference=…` from the orchestrator's
+  callbackUrl (`packages/payments/src/orchestrator.ts:186`). The assertion at
+  `payments-orchestrator.integration.test.ts:154-157` (2026-11-12) still expects it. M10 changed only the token
+  pass-through in the orchestrator. Effect: in those 7 tests, everything after line 154 never ran (amount lock, pay →
+  capture exactly once, `contribution.member_id` = member at line 187 for the managed `fixed`/`recurring` flows).
+- After the lane: queue 0 (the lane archives only its own messages), archive 70, attempts/contributions 32/20, non-fake
+  attempts 0.
+
+**Next (needs the owner).** Approve a test-only change: update the regex at `payments-orchestrator.integration.test.ts:156`
+to match the callback URL without `?reference=`. Then rerun the lane `--without-smtp` once. Separately: Next.js
+16.4.2 security upgrade (own change). Commit the session 64/65 doc updates when ready.
+
+**Paste-ready prompt for the next session:**
+
+> Session 66. Read the session 65 blocks in docs/phase-4/payment-integration-status-2026-11-12.md. Approved: change
+> only the regex at apps/worker/test/integration/payments-orchestrator.integration.test.ts:156 to match the callback URL
+> without `?reference=` (orchestrator.ts:186 since c046c41). Check the itest queue is empty (read-only), then run
+> `npm run test:integration --workspace apps/worker -- --without-smtp` once on local itest. Report per test. No other
+> code change, no reset, no queue/data change, fake payments only, no commit unless asked.
+
+### Session 65 (continued) — browser e2e passed; archive proposal pending
+
+- Owner started Docker: both stacks auto-started. itest healthy after ~2 min; 1.25 GB available once paging settled.
+- Baseline (read-only, 08:29 UTC): queue 64 (max msg_id 2030), 0 read, 0 archived; 31 attempts, 20 contributions.
+- `kolekto-web-e2e-itest` started (`next start -p 3010`, new build). `127.0.0.1:3010/login` → 200.
+- `node node_modules/@playwright/test/cli.js test tests/e2e/contributor.spec.ts -g "a managed collection" --workers=1
+  --retries=0` with MAILPIT_URL=55424, DATABASE_URL/SUPABASE_DB_URL=55422, NEXT_PUBLIC_SUPABASE_URL=55421, PAYSTACK_*
+  removed. **1 passed (3.2 min)**, first attempt. RAM: 848 MB before, 141 MB minimum, peak new processes ~1.4 GB
+  (may include unrelated Chrome processes), no emergency stop.
+- DB after (read-only): exactly 1 new attempt, provider `fake`, `initialized`, 510000 kobo (500000 + fees), member =
+  the Grace Adeyemi whose ID was entered (phone …102; the community has two Graces), obligation member matches, 0
+  contributions (Pay not pressed). Non-fake attempts ever: 0. `payment_attempts` has no token column.
+- Queue now 70: +6 from this run (msg_id 2684–2689: member.create 4, collection.publish 1, payment.initialized 1).
+- Not covered by this test: Pay/capture after M10, and a refused-proof (MEMBER_PROOF_*) browser path. pgTAP 78 and
+  vitest cover the refusals.
+
+### Session 65 — e2e build done; waiting for Docker (no code, data or queue change)
+
+- RAM at start: 1.88–2.0 GB available (was 0.23). Docker Desktop and WSL were not running, so the itest and dev stacks
+  were down. Commit charge 8.7 GB (was 17.3).
+- The Claude shell inherited `NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_DB_URL` pointing at **dev** (54321/54322;
+  session-only, not User/Machine). The build overrode them explicitly with the `kolekto-web-e2e-itest` values
+  (55421/55422, fake provider, `KOLEKTO_MEMBERSHIP_ID_SECRET` from `.claude/itest-membership-secret.local`, PAYSTACK_*/
+  EMAIL_* removed).
+- `NEXT_DIST_DIR=.next-e2e npm run build --workspace apps/web`. First run: compiled, then exit 1 on Next 16.4.2's
+  one-time agent "SecurityFatalError" upgrade nudge (`node_modules/next/dist/lib/upgrade/nudge.js`: stops once, writes
+  a retry receipt in `<distDir>/cache`, and the retry continues with a warning). Retry: exit 0, 25 s, peak ~0.85 GB,
+  minimum 1.26 GB available. `next upgrade` was NOT run.
+- Verified output: client chunks hold `127.0.0.1:55421` (1) and no `54321`. The server's only `54321` is the config
+  guard's error text. Both M10 strings (`MEMBER_PROOF_MISMATCH`, the reidentify message) are present.
+- **Security finding (open):** Next.js 16.4.2 is flagged by npm advisories as having a known vulnerability. Upgrade
+  needs its own approved change.
+- contributor.spec managed test: "Continue" → `submitContributionAction` → `startCheckout` → `create_payment_attempt`
+  with the pass token. The test stops at the payment review (no Pay, no capture). The forge test still expects the
+  old "Find yourself on the list" copy, but M10 returns "Enter your membership ID…" + reidentify. Expect it to fail on
+  copy; run only the managed test.
+
+**Next.** Owner starts Docker Desktop (dev stack may auto-start; stopping it is the owner's call). Then: itest health
+check, start `kolekto-web-e2e-itest`, run `npx playwright test tests/e2e/contributor.spec.ts -g "a managed collection"
+--workers=1` with MAILPIT_URL=55424 and DATABASE_URL/SUPABASE_DB_URL=55422, count new queue messages read-only, then
+decide on archiving.
+
+### Session 64 — low-RAM validation strategy (read-only + rolled-back tests; no code, data or queue change)
+
+**RAM blocker.** No tool or script enforces a memory threshold (searched the repo; none). The "stop under ~2 GiB" rule
+is an agent instruction in the session 62 prompt. It is not a hard limit, but it is well founded: host 7.9 GiB,
+0.23–0.53 GiB available, ~17.3 GiB committed, paging ~190 pages/s. A 150 MB vitest run dropped available memory to
+73 MB. Session 58 measured itest Auth 504s under this load. Biggest users: Chrome (~1.5 GB across processes), several
+Claude processes (~1.4 GB), WSL VM (3.1 GB private), VS Code, Defender, a `next dev` on :3000 (not started by us).
+
+**Low-memory method used.** pgTAP through `docker exec -i supabase_db_kolekto-itest psql` with Git Bash `<` redirect
+(byte-exact; the PowerShell 5.1 pipe garbles `–`/`•` and gave 3 false failures). vitest 5.0.3:
+`--run --pool forks --maxWorkers 1 --no-file-parallelism <files>`. node 22.12:
+`--test --test-concurrency=1 --max-old-space-size=256`. One process at a time; a sampler stops only its own process
+tree if available memory stays under 120 MB.
+
+**Results (itest only, port 55422 confirmed).**
+- pgTAP 78: 44/44 PASS (re-run).
+- web vitest `checkout-membership-pass.test.ts` + `membership-pass-helpers.test.ts`: 23/23 PASS (peak ~147 MB).
+- web vitest `membership-pass-actions.test.ts`: 14/14 PASS.
+- packages/payments: 64/64 PASS.
+- Static check: itest has one `app.create_payment_attempt`, 23 args, param 23 `p_access_token text`; it matches
+  `packages/db/src/payments.ts:99-121` by position.
+
+**pgTAP 14/18/20/23/57/58/62/63/65: existing itest data, not M10.** Every failing assertion is a whole-database count
+or a global oldest-first job. The live counts match the "have" values: ledger entries/journals/accounts 116/57/27
+(23 #33–35); paid obligations 4 (14 #35); 18 #28 = 173 = 116+57; the platform `provider_receivable` account already
+exists (20 aborts on a unique key); `release_due_settlements(n)` / catch-up release other communities' due payments
+first (57 #12/#23, 58 aborts with INSUFFICIENT_AVAILABLE_BALANCE, 62 #3, 63 #8/#10, 65 #7/#8/#15). None of these files
+was changed by M10. Their `create_payment_attempt` setup calls ran with no error. Not proven on a clean DB (that needs
+a reset, which is not allowed).
+
+**Worker integration: STILL BLOCKED.** `itest-isolation.ts:261-264` refuses every file while `notification_events`
+holds any message; no flag skips this. The queue has 64 unread messages, 0 read, 0 archived, no heartbeat and no
+consumer. They come from the Nov 22 demo seed (6), Nov 24 Playwright runs (e2e-pay/contributor/forge/collections/
+recurring, 50) and the qa-membership community (8). Other preflight checks pass (open email rows 0, L4 0/180,
+worker role present). `payments-orchestrator.integration.test.ts` is the M10-relevant file (startCheckout + issued
+pass).
+
+**Browser E2E: NOT RUN.** `.next-e2e` was built 2026-11-24 12:12. All 9 M10 source files are newer, so the build is
+stale. `kolekto-web-e2e-itest` only runs `next start`, so a rebuild with the itest URL baked in is needed. Estimated
+1.5–3 GB for the build (not measured), plus Chromium and itest Auth headroom. That is not available. Note:
+`apps/web/.env.local` points to DEV (54321). Plain `npm run test:e2e` would target dev, so only the launch-config
+env targets itest. Each contributor.spec run also adds messages to the itest queue.
+
+**Next (needs the owner, in this order).** (1) Free about 3 GB: close Chrome/other Claude sessions/VS Code and the
+:3000 `next dev`. Stopping the dev stack is the owner's call. (2) Rebuild `.next-e2e` with the `kolekto-web-e2e-itest`
+env, then run contributor.spec managed once. (3) Then approve archiving (`pgmq.archive`, not delete) the itest
+`notification_events` messages and run `npm run test:integration --workspace apps/worker -- --without-smtp`. Run the
+browser step first: it adds new messages to the queue.
+
+**Paste-ready prompt for the next session:**
+
+> Session 65. Read the session 64 block in docs/phase-4/payment-integration-status-2026-11-12.md. I have freed RAM
+> [state GB]. On local itest only: (1) rebuild apps/web/.next-e2e with the kolekto-web-e2e-itest env (itest URL
+> baked in, fake provider), start that launch config, run tests/e2e/contributor.spec.ts managed test once, workers 1;
+> (2) [Owner: approve or not] archive (pgmq.archive, never delete) every message in itest pgmq notification_events,
+> list counts before/after, then run the worker integration lane --without-smtp once. Report per test. No reset, no
+> dev/staging/prod, fake payments only, no code change, no commit.
+
+### Session 63 (not recorded in this doc at the time; summary from the owner)
+
+M10 pgTAP 44/44; worker unit 825/825; full pgTAP 68/77 files; worker integration blocked by 64 queued messages;
+browser e2e skipped (stale `.next-e2e`, rebuild judged too RAM-heavy). Branch pushed at `a19fe49`.
 
 ### Session 62 — M10 audit, commit split, two local commits (owner approved each step; nothing pushed)
 

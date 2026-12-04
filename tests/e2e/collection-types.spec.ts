@@ -320,7 +320,13 @@ test("a ticketed event carries its date and venue, and the venue can still chang
   await anonymous.close();
 });
 
-test("a recurring charge owes per period, and no period opens by itself", async ({ page }) => {
+/** The first day of a month relative to this one, as Lagos sees the date, e.g. "2026-11-01". */
+function lagosMonthStart(offset: number): string {
+  const lagos = new Date(Date.now() + 60 * 60 * 1000);
+  return new Date(Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
+}
+
+test("a recurring charge opens its due periods on publish, and owes per period", async ({ page }) => {
   await signInAsNewUser(page, "e2e-types");
   await createCommunity(page, `E2E Recurring ${Date.now()}`);
 
@@ -336,6 +342,7 @@ test("a recurring charge owes per period, and no period opens by itself", async 
   await openWizard(page);
 
   // §20/§21: a plan is asked how often it charges, and never when it closes.
+  // It starts last month, so publishing opens two periods at once.
   await walkWizard(page, {
     flowKey: "recurring",
     intent: /^Recurring/,
@@ -347,12 +354,13 @@ test("a recurring charge owes per period, and no period opens by itself", async 
         await p.getByLabel("Amount per period").fill("25000");
       },
       schedule: async (p) => {
-        await p.getByLabel("How often").selectOption("monthly");
-        await p.getByLabel("First period starts").fill("2026-10-01");
+        await p.getByLabel("How often do members pay?").selectOption("m1");
+        await p.getByLabel("First period starts").fill(lagosMonthStart(-1));
+        await expect(p.getByText(/This plan starts in the past\. When you publish, 2 periods open at once/)).toBeVisible();
       },
       review: async (p) => {
         await expect(p.getByText("No closing date — a plan that repeats does not close")).toBeVisible();
-        await expect(p.getByText(/you open each period yourself/i)).toBeVisible();
+        await expect(p.getByText(/opens by itself on its start date/i)).toBeVisible();
       },
     },
   });
@@ -362,31 +370,23 @@ test("a recurring charge owes per period, and no period opens by itself", async 
 
   await publish(page);
 
-  // Nothing is owed yet: publishing a recurring charge opens no period, and an
-  // open period is what an obligation belongs to (§38).
-  await openRoll(page);
-  await expect(page.getByText(/no period is open/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add members" })).toBeDisabled();
+  // Publishing caught the plan up: last month and this month are open, and the
+  // one member is asked ₦25,000 for each — no worker pass needed (20261203100200).
+  await openPeopleView(page, "Members", "Periods");
+  const period = page.getByRole("combobox", { name: "Period" });
+  await expect(period).toBeVisible();
+  await expect(period.locator("option", { hasText: "Current" })).toHaveCount(1);
+  await expect(period.locator("option", { hasText: "Past" })).toHaveCount(1);
+  await expect(page.getByText("Chidi Eze")).toBeVisible();
+  await expect(page.getByText("₦25,000.00").first()).toBeVisible();
 
+  // The next period is a separate debt, opened early by hand.
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Open the next period" }).click();
-  await expect(page.getByText("Opened 2026-10.")).toBeVisible();
+  await page.getByRole("button", { name: "Open the next period early" }).click();
+  await expect(page.getByText("The next period is open.")).toBeVisible();
 
-  await openRoll(page);
-  await expect(page.getByText("You are working on")).toBeVisible();
-  await page.getByRole("button", { name: /Add 1 obligation for 2026-10/ }).click();
-
-  await expect(page.getByRole("cell", { name: "₦25,000" })).toBeVisible();
-  await expect(page.getByText("1 expected")).toBeVisible();
-
-  // The second period is a separate debt, not a repeat of the first.
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Open the next period" }).click();
-  await expect(page.getByText("Opened 2026-11.")).toBeVisible();
-
-  await openRoll(page);
-  await page.getByRole("button", { name: /Add 1 obligation for 2026-11/ }).click();
-  await expect(page.getByText("2 expected")).toBeVisible();
+  await openPeopleView(page, "Members", "Periods");
+  await expect(period.locator("option:not(:has-text('not open yet'))")).toHaveCount(3);
 });
 
 test("a flyer can be uploaded during creation, shown on the public page, and removed", async ({ page, browser }) => {
