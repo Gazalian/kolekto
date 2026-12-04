@@ -3,9 +3,11 @@
 --
 -- Every case queues a delivery FIRST, then changes the world (opt-out, archive, address change,
 -- legacy preference, visibility, revocation), then drives the real claim → reserve path that the
--- sender uses, and asserts the outcome. Bulk caps are zero on every environment today, so an
--- ELIGIBLE community row reserves `provider_daily_limited` (deferred), never `granted`; an
--- INELIGIBLE one reserves `ineligible` and is settled skipped with a stable code.
+-- sender uses, and asserts the outcome. Since 20261204100200 the bulk class allows 500/day and
+-- 1/s, so inside this one transaction (one now()) the FIRST eligible community row reserves
+-- `granted` and later ones are deferred `provider_rate_limited` (until then the caps were zero and
+-- every eligible row was `provider_daily_limited`). An INELIGIBLE row reserves `ineligible` and
+-- is settled skipped with a stable code.
 --
 -- Covers: A schema/privileges/invariant; B eligible rows; C post-queue withdrawals and changes;
 -- D essential unaffected; E payment / unknown / mismatched categories; F settled-row shape and no
@@ -134,11 +136,11 @@ select ok((select prosrc like '%app.recheck_delivery_eligibility(p_delivery_id)%
 select ok((select prosecdef from pg_proc where oid = 'app.recheck_delivery_eligibility(uuid)'::regprocedure) and (select provolatile = 'v' from pg_proc where oid = 'app.recheck_delivery_eligibility(uuid)'::regprocedure), 'A: recheck is SECURITY DEFINER and VOLATILE (fresh snapshot after its locks)');
 select is((select count(*)::int from (values ('member.create'), ('member.approve_join'), ('officer_invitation.accept'), ('officer_term.end'), ('member.reject_join'), ('member.join_via_invite'), ('collection.publish'), ('collection.announce_update'), ('collection.remind'), ('collection.publish_remind_unpaid'), ('collection.remind_unpaid')) e(t) cross join lateral app.communication_category_for_event(e.t)), 11, 'A: every watched event is classified');
 
--- ── B. Eligible rows pass the recheck (and hit the zero bulk cap) ────────────
-select is((select reservation from settled where k = 'ok'), 'provider_daily_limited', 'B: an eligible community row passes the recheck and is deferred by the zero bulk cap, not sent');
-select is((select reservation from settled where k = 'holder'), 'provider_daily_limited', 'B: an account holder at the confirmed account address passes the recheck');
+-- ── B. Eligible rows pass the recheck (and meet the bulk caps) ───────────────
+select is((select reservation from settled where k = 'ok'), 'granted', 'B: an eligible community row passes the recheck and is granted (first bulk send this second)');
+select is((select reservation from settled where k = 'holder'), 'provider_rate_limited', 'B: an account holder at the confirmed account address passes the recheck (deferred by the 1/s bulk cap, not skipped)');
 select is(app.recheck_delivery_eligibility('d3600000-0000-4000-8000-000000000001'), null, 'B: recheck returns NULL for the eligible row');
-select results_eq($$ select status, recipient_address is not null, ledger from settled where k = 'ok' $$, $$ values ('pending'::text, true, 0) $$, 'B: the deferred row keeps its address and consumed no ledger row');
+select results_eq($$ select status, recipient_address is not null, ledger from settled where k = 'holder' $$, $$ values ('pending'::text, true, 0) $$,'B: the deferred row keeps its address and consumed no ledger row');
 
 -- ── C. Changes after queueing are honoured at send time ──────────────────────
 select is((select reservation from settled where k = 'opt'), 'ineligible', 'C: an opt-out recorded after queueing blocks the send');
@@ -156,8 +158,9 @@ select is(app.recheck_delivery_eligibility('d3600000-0000-4000-8000-00000000000b
 -- ── E. Payment, unknown and mismatched categories ────────────────────────────
 -- 20261117100500 (owner decision 2026-11-17) switched payment attribution on:
 -- a targeted reminder email is default-on behind the community notice, so this
--- row now passes the recheck and, like every bulk row, waits on the zero cap.
-select is((select reservation || ':' || coalesce(error_code, '-') from settled where k = 'unpaid'), 'provider_daily_limited:-', 'E: a payment-targeted reminder passes the policy recheck (attested community) and is deferred by the zero bulk cap, not sent');
+-- row now passes the recheck. 20261204100200: it then meets the 1/s bulk cap
+-- (the 'ok' row took this second's send) and is deferred, not skipped.
+select is((select reservation || ':' || coalesce(error_code, '-') from settled where k = 'unpaid'), 'provider_rate_limited:-', 'E: a payment-targeted reminder passes the policy recheck (attested community) and is deferred by the bulk rate cap, not skipped');
 select is((select error_code from settled where k = 'unknown'), 'category_unknown', 'E: an unclassified event is not sent (fail closed)');
 select is((select error_code from settled where k = 'mismatch'), 'category_mismatch', 'E: a stored category that disagrees with the event is not sent');
 
@@ -166,7 +169,7 @@ select results_eq(
   $$ select count(*)::int from settled where reservation = 'ineligible' and status = 'skipped' and recipient_address is null and send_lease_token is null and attempt_count = 0 and ledger = 0 $$,
   $$ values (7) $$,
   'F: all seven ineligible rows are skipped, address erased, lease cleared, attempt undone, no ledger row');
-select is((select reservation from settled where k = 'ess'), 'granted', 'F: (control) the granted row is the only one with a ledger row');
+select is((select reservation from settled where k = 'ess'), 'granted', 'F: (control) the essential row is granted');
 select is((select ledger from settled where k = 'ess'), 1, 'F: … exactly one');
 select is((select claimed from app.claim_notification_delivery('d3600000-0000-4000-8000-000000000002', 300)), false, 'F: a row skipped at send time can never be claimed again');
 select throws_ok($$ select * from app.reserve_email_attempt('d3600000-0000-4000-8000-000000000002') $$, 'P0001', null, 'F: reserve still refuses a row that is not sending');

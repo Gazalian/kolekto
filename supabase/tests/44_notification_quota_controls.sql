@@ -6,7 +6,8 @@
 --   A. Schema: send_class columns, the new index, the new per-class
 --      limits-function signature. The old no-arg signature is gone.
 --   B. Config: notification_send_limits('transactional') returns the
---      configured transactional numbers; 'bulk' returns zero caps for L4/L5;
+--      configured transactional numbers; 'bulk' returns its opened caps
+--      (500/day, 1/s since 20261204100200; zero before);
 --      an unknown class raises.
 --   C. L4 boundary: at the per-class daily cap one more reservation defers
 --      with 'provider_daily_limited', attempt is undone, no ledger row.
@@ -16,8 +17,9 @@
 --      transactional (verified via the limits function + direct ledger).
 --   F. Deferred-is-not-an-attempt: L4 and L5 defers roll attempt_count back
 --      and write no ledger row.
---   G. Bulk zero-cap defers forever: a bulk reservation is 'provider_daily_limited'
---      with retry_at ~ now() + 24h even with no bulk ledger history.
+--   G. Bulk is open (20261204100200): a bulk reservation is granted, counted
+--      in the bulk ledger and as one attempt. (Before, the zero cap deferred
+--      every bulk reservation for ever.)
 --   H. Suppression precedence: a suppressed address never reaches L4 or L5.
 --   I. send_class CHECK rejects values outside ('transactional','bulk').
 --   J. No client role can execute app.notification_send_limits(text).
@@ -132,11 +134,11 @@ select is(
   (select l5_window_seconds from app.notification_send_limits('transactional')), 1,
   'B: L5 window is 1s');
 select is(
-  (select l4_daily from app.notification_send_limits('bulk')), 0,
-  'B: bulk L4 daily default = 0 (bulk closed)');
+  (select l4_daily from app.notification_send_limits('bulk')), 500,
+  'B: bulk L4 daily = 500 (opened 20261204100200)');
 select is(
-  (select l5_per_second from app.notification_send_limits('bulk')), 0,
-  'B: bulk L5 per-second default = 0 (bulk closed)');
+  (select l5_per_second from app.notification_send_limits('bulk')), 1,
+  'B: bulk L5 per-second = 1 (opened 20261204100200)');
 select throws_ok(
   $$select app.notification_send_limits('whatever')$$,
   '22023',
@@ -289,23 +291,23 @@ select is(
   'F: no ledger row for either L4 or L5 defer');
 
 
--- ── G. Bulk zero-cap defers forever ─────────────────────────────────────────
--- D3 is a bulk delivery with no bulk ledger history. L4 cap is 0, so the
--- count (0) >= cap (0) and it defers. retry_at falls back to now() + 24h
--- because v_oldest_at is null for an empty bulk ledger.
+-- ── G. Bulk is open (20261204100200) ─────────────────────────────────────────
+-- D3 is a bulk delivery. With bulk's caps opened it is granted like any
+-- other reservation: one bulk ledger row, attempt_count 1.
 select is(
   pg_temp.claim_and_reserve('da930000-0000-4000-8000-000000000003'::uuid),
-  'provider_daily_limited',
-  'G: a bulk reservation defers (cap is 0 = closed)');
+  'granted',
+  'G: a bulk reservation is granted (bulk opened)');
 select is(
-  (select next_retry_at > now() + interval '23 hours'
-     from public.notification_deliveries where id = 'da930000-0000-4000-8000-000000000003'::uuid),
-  true,
-  'G: a bulk defer with empty ledger uses the now()+24h fallback');
+  (select count(*)::int from public.notification_send_attempts
+     where delivery_id = 'da930000-0000-4000-8000-000000000003'::uuid and send_class = 'bulk'
+       and attempted_at = now()),
+  1,
+  'G: the grant is counted in the bulk ledger');
 select is(
   (select attempt_count from public.notification_deliveries where id = 'da930000-0000-4000-8000-000000000003'::uuid),
-  0,
-  'G: bulk defer leaves attempt_count at 0');
+  1,
+  'G: a granted bulk reservation counts one attempt');
 
 
 -- ── H. Suppression precedence over L4/L5 ────────────────────────────────────

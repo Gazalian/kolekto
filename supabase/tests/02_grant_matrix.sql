@@ -90,7 +90,11 @@ select bag_eq(
             -- be named). Same publication gate as get_public_collection;
             -- proved in 81_fundraiser_gallery_progress_anonymity.sql.
             ('get_public_collection_images'), ('get_public_collection_stock'),
-            ('get_public_collection_progress'), ('get_public_collection_activity') $$,
+            ('get_public_collection_progress'), ('get_public_collection_activity'),
+            -- 2026-12-02 (20261202100000): the identified member's own open
+            -- periods on a recurring collection. Same gate and exposure as
+            -- get_collection_member_context (proved in 82_recurring_period_tracking.sql).
+            ('get_member_payable_periods') $$,
   'anon can execute exactly the whitelisted public-collection-page functions plus redeem_invite_link (MEM-05)'
 );
 

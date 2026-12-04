@@ -99,7 +99,15 @@ select is_empty(
         -- app.set_contribution_display_choice over the payment operator's
         -- connection and read only by app.get_public_collection_activity
         -- (81_fundraiser_gallery_progress_anonymity.sql).
-        'contribution_display_choices'
+        'contribution_display_choices',
+        -- 2026-12-02 (20261205100000 / 20261205100100): what the late
+        -- payment re-check could not settle, and Kolekto operators' review
+        -- decisions. RLS forced, no client grant, append-only, written and
+        -- read only through server-connection functions — organisers have no
+        -- access by design (88_late_payment_recheck.sql,
+        -- 89_payment_review_resolution.sql).
+        'payment_reconciliation_exceptions',
+        'payment_review_resolutions'
       )
     order by c.relname
   $$,

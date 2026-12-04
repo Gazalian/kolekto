@@ -29,6 +29,12 @@ select plan(47);
 
 
 -- ── Fixtures ────────────────────────────────────────────────────────────────
+-- Send attempts already in the L3 window before this suite writes any (see
+-- the limits override below).
+create temporary table t38_l3_baseline as
+  select count(*)::int as n from public.notification_send_attempts
+  where attempted_at > now() - interval '1 hour';
+
 insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at) values
   ('ca000000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'owner@p52.example.test', now());
@@ -191,6 +197,16 @@ select is((select max_attempts   from app.notification_send_limits('transactiona
 -- The signature here must match the P9-3 per-class signature exactly
 -- (same return columns in the same order) so `create or replace` does
 -- not trip SQLSTATE 42P13.
+--
+-- Isolation (session 80): L3 counts send attempts PLATFORM-WIDE, so real
+-- sends already in the last hour on a shared test stack (a worker run, a
+-- Mailpit check) used to push this suite's L3 boundary early and fail C–G.
+-- The ledger is append-only, so they cannot be removed. Instead L3 is
+-- "10 more than what is already in the window": now() is fixed inside this
+-- transaction, so that baseline is exact and the boundaries below are the
+-- same ten reservations as before. L1/L2/backlog are scoped to this suite's
+-- own addresses and communities and need no baseline. The baseline is taken
+-- in the fixtures, before this suite writes any attempt of its own.
 create or replace function app.notification_send_limits(p_class text)
 returns table (l1_address int, l1_window_hours int, l2_community int,
                l2_window_hours int, l3_platform int, l3_window_hours int,
@@ -198,7 +214,7 @@ returns table (l1_address int, l1_window_hours int, l2_community int,
                l5_per_second int, l5_window_seconds int,
                backlog_max int, max_attempts int)
 language sql stable security definer set search_path = '' as $$
-  select 3, 24, 5, 1, 10, 1, 100000, 24, 100000, 1, 3, 3;
+  select 3, 24, 5, 1, 10 + (select n from pg_temp.t38_l3_baseline), 1, 100000, 24, 100000, 1, 3, 3;
 $$;
 
 
