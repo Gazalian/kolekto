@@ -45,12 +45,13 @@ export const updateCommunityProfileSchema = z.object({
   communityId: z.string().uuid(),
   name: communityNameSchema,
   description: z.string().trim().max(500).optional(),
-  logoUrl: z.string().trim().url().optional(),
   locationState: z.string().trim().max(80).optional(),
   locationCity: z.string().trim().max(80).optional(),
   institution: z.string().trim().max(120).optional(),
   contactEmail: z.string().trim().email().optional(),
   contactPhoneE164: z.string().trim().min(7).max(20).optional(),
+  // 20261207100000: the community's WhatsApp number; with email and phone, required to publish its page.
+  contactWhatsappE164: z.string().trim().min(7).max(20).optional(),
   showOfficersPublicly: z.boolean().default(false),
 });
 

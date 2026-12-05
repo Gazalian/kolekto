@@ -53,22 +53,36 @@ export async function updateCommunityProfile(
     communityId: string;
     name: string;
     description?: string | undefined;
-    logoUrl?: string | undefined;
     locationState?: string | undefined;
     locationCity?: string | undefined;
     institution?: string | undefined;
     contactEmail?: string | undefined;
     contactPhoneE164?: string | undefined;
+    contactWhatsappE164?: string | undefined;
     showOfficersPublicly: boolean;
   },
 ): Promise<void> {
+  // 20261207100000: the picture is not part of this update (setCommunityLogo).
   await call(caller, (tx) =>
     tx`select app.update_community_profile(
-      ${input.communityId}, ${input.name}, ${input.description ?? null}, ${input.logoUrl ?? null},
+      ${input.communityId}, ${input.name}, ${input.description ?? null},
       ${input.locationState ?? null}, ${input.locationCity ?? null}, ${input.institution ?? null},
-      ${input.contactEmail ?? null}, ${input.contactPhoneE164 ?? null}, ${input.showOfficersPublicly}
+      ${input.contactEmail ?? null}, ${input.contactPhoneE164 ?? null}, ${input.contactWhatsappE164 ?? null},
+      ${input.showOfficersPublicly}
     )`,
   );
+}
+
+/**
+ * 20261207100000: points the community picture at an uploaded object in the
+ * community's own folder of community-logos (or clears it with null).
+ * community.edit_profile. Returns the previous URL so the caller can delete it.
+ */
+export async function setCommunityLogo(caller: CallerContext, communityId: string, logoUrl: string | null): Promise<string | null> {
+  const rows = await call(caller, (tx) =>
+    tx<{ previous: string | null }[]>`select app.set_community_logo(${communityId}, ${logoUrl}) as previous`,
+  );
+  return rows[0]?.previous ?? null;
 }
 
 // ── Members ────────────────────────────────────────────────────────────────
@@ -1336,11 +1350,10 @@ export async function updateUserProfile(
 /** D-J: owner-only publish switch for the public page at /[slug], and whether contact details show on it. */
 export async function setCommunityPublicPage(
   caller: CallerContext,
-  input: { communityId: string; published: boolean; contactVisible: boolean },
+  input: { communityId: string; published: boolean },
 ): Promise<void> {
-  await call(caller, (tx) =>
-    tx`select app.set_community_public_page(${input.communityId}, ${input.published}, ${input.contactVisible})`,
-  );
+  // 20261207100000: no contact toggle; publishing requires email, phone and WhatsApp.
+  await call(caller, (tx) => tx`select app.set_community_public_page(${input.communityId}, ${input.published})`);
 }
 
 /**

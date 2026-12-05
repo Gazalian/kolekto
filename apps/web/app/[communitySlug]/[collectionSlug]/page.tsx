@@ -7,6 +7,7 @@ import {
   getPublicCollectionProgress,
   getPublicCollectionStock,
   getPublicCollectionTiers,
+  getPublicCommunity,
 } from "@kolekto/db";
 import { notFound } from "next/navigation";
 import { isPaymentEnabled } from "../../../lib/payments/provider-factory.ts";
@@ -57,13 +58,16 @@ export default async function PublicCollectionPage({
 
   const isFundraiser = collection.category === "fundraiser";
   const sellsUnits = collection.amount_model === "tiers" || collection.amount_model === "items";
-  const [tiers, items, fields, stock, gallery, progress] = await Promise.all([
+  const [tiers, items, fields, stock, gallery, progress, publicCommunity] = await Promise.all([
     collection.amount_model === "tiers" ? getPublicCollectionTiers(collection.collection_id) : Promise.resolve([]),
     collection.amount_model === "items" ? getPublicCollectionItems(collection.collection_id) : Promise.resolve([]),
     getPublicCollectionFields(collection.collection_id),
     sellsUnits ? getPublicCollectionStock(collection.collection_id) : Promise.resolve([]),
     isFundraiser ? getPublicCollectionImages(collection.collection_id) : Promise.resolve([]),
     isFundraiser ? getPublicCollectionProgress(collection.collection_id) : Promise.resolve(null),
+    // 20261207100000: the community's contact details, read live from its
+    // record — and only when it has PUBLISHED its page; otherwise null.
+    getPublicCommunity(communitySlug),
   ]);
   const activity =
     progress?.show_activity === true ? await getPublicCollectionActivity(collection.collection_id, 10) : null;
@@ -82,6 +86,19 @@ export default async function PublicCollectionPage({
       paymentEnabled={isPaymentEnabled()}
       gallery={gallery}
       allowAnonymous={progress?.allow_anonymous ?? false}
+      community={{
+        slug: communitySlug,
+        name: collection.community_name,
+        logoUrl: collection.community_logo_url,
+        verified: collection.community_verified === "verified",
+        publicPage: publicCommunity
+          ? {
+              email: publicCommunity.contact_email,
+              phoneE164: publicCommunity.contact_phone_e164,
+              whatsappE164: publicCommunity.contact_whatsapp_e164,
+            }
+          : null,
+      }}
       progress={
         progress
           ? {

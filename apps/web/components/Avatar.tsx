@@ -1,4 +1,5 @@
 import { initials } from "../lib/community-display.ts";
+import { isRenderableLogoUrl } from "../lib/community-logo-rules.ts";
 
 /**
  * A person's photo, or their initials when there is none (D-F). Only URLs
@@ -62,8 +63,32 @@ export function avatarTint(name: string): string {
   return AVATAR_TINTS[h % AVATAR_TINTS.length]!;
 }
 
-/** A community without a logo: its initials in a rounded square, same tints. */
-export function CommunityAvatar({ name, className = "h-10 w-10 text-sm" }: { name: string; className?: string }) {
+/**
+ * A community's picture (20261207100000), or its initials in a rounded
+ * square, same tints, when it has none — the one fallback every surface uses.
+ */
+export function CommunityAvatar({
+  name,
+  url,
+  className = "h-10 w-10 text-sm",
+}: {
+  name: string;
+  url?: string | null | undefined;
+  className?: string;
+}) {
+  if (isRenderableLogoUrl(url)) {
+    return (
+      // A community-uploaded image on the storage host, not a bundled asset.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={url}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        className={`${className} shrink-0 rounded-[var(--radius-md)] bg-[var(--color-surface)] object-cover`}
+      />
+    );
+  }
   return (
     <span
       aria-hidden="true"

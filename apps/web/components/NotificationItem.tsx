@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@kolekto/ui";
-import { Gift, UserCheck, UserPlus } from "lucide-react";
+import { Gift, ShieldCheck, UserCheck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useTransition } from "react";
 import { markReadAction } from "../app/notifications/actions.ts";
@@ -28,6 +28,8 @@ const EVENT_ICONS: Record<string, typeof Gift> = {
   "collection.publish": Gift,
   "member.approve_join": UserCheck,
   "member.join_via_invite": UserPlus,
+  "withdrawal_approver.designated": ShieldCheck,
+  "withdrawal_approver.change_approved": ShieldCheck,
 };
 
 export function NotificationItem({

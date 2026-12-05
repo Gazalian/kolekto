@@ -4,6 +4,7 @@ import { ArrowUpRight, Mail, Plus, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
 import { AuthenticatedTopBar } from "../../components/AuthenticatedTopBar.tsx";
 import { avatarTint } from "../../components/Avatar.tsx";
+import { isRenderableLogoUrl } from "../../lib/community-logo-rules.ts";
 import { requireUser } from "../../lib/auth.ts";
 import { requireCallerContext } from "../../lib/caller.ts";
 import {
@@ -162,9 +163,9 @@ function CommunityCard({ community: c, index }: { community: MyCommunity; index:
 
 function CommunityAvatar({ name, logoUrl }: { name: string; logoUrl: string | null }) {
   const ring = "h-16 w-16 shrink-0 rounded-[20px] ring-4 ring-[var(--color-surface)] shadow-[var(--shadow-md)]";
-  if (logoUrl && /^https:\/\//.test(logoUrl)) {
+  if (isRenderableLogoUrl(logoUrl)) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- an officer-supplied logo URL; next/image would need every host allow-listed
+      // eslint-disable-next-line @next/next/no-img-element -- a community picture (community-logos bucket, or a legacy https URL); next/image would need every host allow-listed
       <img src={logoUrl} alt="" referrerPolicy="no-referrer" className={`${ring} bg-[var(--color-surface)] object-cover`} />
     );
   }
