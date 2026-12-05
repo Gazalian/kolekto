@@ -109,10 +109,13 @@ export const CURRENT_CAPABILITIES: PolicyCapabilities = Object.freeze({
  *                         app.evaluate_collection_email_recipients
  *   payer               — the address the payer typed for this payment, via
  *                         app.payment_notification_context (notification-payment.ts)
+ *   governance_contact  — the officer the owner chose to be told about
+ *                         second-approver changes (20261207100100), at their
+ *                         confirmed account email, via app.evaluate_actor_email
  *   none                — this event never produces an email row (a product
  *                         rule, e.g. R-E3: no rejection mail; R1: no joiner mail)
  */
-export type EmailFanout = "per_event_recipient" | "per_audience_member" | "payer" | "none";
+export type EmailFanout = "per_event_recipient" | "per_audience_member" | "payer" | "governance_contact" | "none";
 
 /**
  * The preference topic inside community operational messages. It is also the
@@ -145,6 +148,10 @@ const EVENT_POLICIES: Readonly<Record<string, EventPolicy>> = Object.freeze({
   "payment.captured": { category: "essential", emailFanout: "payer" },
   "payment.needs_review": { category: "essential", emailFanout: "payer" },
   "payment.failed": { category: "essential", emailFanout: "payer" },
+  // A. Essential: a control on money movement changed — who approves an
+  // owner's withdrawal (20261207100100). Told to the notification contact.
+  "withdrawal_approver.designated": { category: "essential", emailFanout: "governance_contact" },
+  "withdrawal_approver.change_approved": { category: "essential", emailFanout: "governance_contact" },
 
   // B. Community operational. Neutral: none of these says what anyone owes.
   "collection.publish": { category: "community_operational", emailFanout: "per_audience_member", topic: "announcement" },
