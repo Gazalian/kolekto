@@ -17,7 +17,7 @@
  *    3. the same withdrawal approved twice at once; approve racing reject
  *    4. a requester approving their own withdrawal (owner and treasurer),
  *       racing the designated second approver
- *    5. two different designated approvers deciding the same owner request
+ *    5. the designated approver deciding one owner request from two sessions
  *    6. two dispatch workers claiming the same approved withdrawals
  *    7. Paystack's approval request arriving twice at once; and racing the
  *       success webhook
@@ -260,10 +260,10 @@ async function fixtures() {
   const tag = run.replace(/[^0-9a-z]/gi, "");
   await sql`select app.set_bank_account_recipient(${bank.treasurer}, ${"RCP_conct" + tag})`;
   await sql`select app.set_bank_account_recipient(${bank.owner}, ${"RCP_conco" + tag})`;
-  // The owner designates both admins as second approvers (owner-only function).
-  for (const a of [APPROVER1, APPROVER2]) {
-    await asUser(OWNER, (tx) => tx`select app.set_withdrawal_approver(${COMMUNITY}, ${a}, true)`);
-  }
+  // 20261207100100: one second approver per community, designated once a
+  // notification contact exists. APPROVER2 stays an undesignated admin.
+  await asUser(OWNER, (tx) => tx`select app.set_governance_contact(${COMMUNITY}, ${OWNER})`);
+  await asUser(OWNER, (tx) => tx`select app.set_withdrawal_approver(${COMMUNITY}, ${APPROVER1}, true)`);
 }
 
 async function main() {
@@ -385,16 +385,18 @@ async function main() {
     await asUser(TREASURER, (tx) => tx`select app.decide_withdrawal(${id}, 'cancel')`);
   }
 
-  // ── 5. Two approvers on one owner request ─────────────────────────────────
-  console.log("5. two different approvers deciding the same request");
+  // ── 5. Two decisions on one owner request ─────────────────────────────────
+  // Since 20261207100100 a community has ONE second approver, so the race is
+  // that approver deciding from two sessions at once (approve vs reject).
+  console.log("5. two decisions by the approver on the same request, from two sessions");
   {
     const id = await verified(OWNER);
     const results = await race([
       { uid: APPROVER1, fn: async (tx) => (await tx`select app.decide_withdrawal(${id}, 'approve')::text as s`)[0].s },
-      { uid: APPROVER2, fn: async (tx) => (await tx`select app.decide_withdrawal(${id}, 'reject', 'second opinion')::text as s`)[0].s },
+      { uid: APPROVER1, fn: async (tx) => (await tx`select app.decide_withdrawal(${id}, 'reject', 'second opinion')::text as s`)[0].s },
     ]);
     const ok = results.filter((r) => r.value);
-    check(ok.length === 1, "exactly one approver's decision stands", JSON.stringify(results));
+    check(ok.length === 1, "exactly one decision stands", JSON.stringify(results));
     check(results.some((r) => r.error?.includes("WITHDRAWAL_NOT_PENDING")), "the other is told it is no longer pending", JSON.stringify(results));
     const s = await status(id);
     const j = await journals(id);

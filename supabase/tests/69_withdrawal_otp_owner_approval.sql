@@ -22,7 +22,7 @@
 
 begin;
 set local search_path to extensions, public, app, pg_catalog;
-select plan(102);
+select plan(103);
 
 -- ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -400,10 +400,13 @@ select throws_ok(format($$ select app.decide_withdrawal(%L, 'approve') $$, (sele
   '42501', null, 'an admin cannot approve before being designated');
 
 set local request.jwt.claims = '{"sub":"a6910000-0000-4000-8000-000000000001","role":"authenticated"}';
+-- 20261207100100: a notification contact must be designated first.
+select lives_ok($$ select app.set_governance_contact('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000001') $$,
+  'the owner designates the notification contact (here: themself)');
 select is(app.set_withdrawal_approver('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000006', true), true,
   'the owner designates an admin as second approver');
-select is(app.set_withdrawal_approver('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000006', true), false,
-  'designating again changes nothing');
+select throws_like($$ select app.set_withdrawal_approver('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000006', true) $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'designating again is refused: one approver, changed only by an approved request');
 
 set local request.jwt.claims = '{"sub":"a6910000-0000-4000-8000-000000000006","role":"authenticated"}';
 select is((select can_decide || ':' || can_reject from app.collection_withdrawals('a6950000-0000-4000-8000-000000000001')
@@ -472,9 +475,12 @@ update public.withdrawals set approved_at = approved_at - interval '30 minutes' 
 alter table public.withdrawals enable trigger withdrawals_guard;
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"a6910000-0000-4000-8000-000000000001","role":"authenticated"}';
-select is(app.set_withdrawal_approver('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000006', false), true,
-  'the owner ends the designation');
+select throws_like($$ select app.set_withdrawal_approver('a6920000-0000-4000-8000-00000000000a', 'a6910000-0000-4000-8000-000000000006', false) $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'the owner cannot end the designation directly (20261207100100)');
+-- Fixture: the designation ends (as an approved replacement would end it).
 reset role;
+update public.community_withdrawal_approvers set ended_at = now(), ended_by = 'a6910000-0000-4000-8000-000000000001'
+  where user_id = 'a6910000-0000-4000-8000-000000000006' and ended_at is null;
 select is((select app.withdrawal_approval_basis(w, 'a6910000-0000-4000-8000-000000000006', now()) from public.withdrawals w
            where id = (select id from tmp_w where label = 'w6')),
   null, 'once ended, the designation gives no authority');
