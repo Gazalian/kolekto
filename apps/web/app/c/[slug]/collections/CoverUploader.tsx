@@ -66,9 +66,16 @@ export function CoverUploader({
     setError(null);
     if (!file) return;
 
+    // The same words as before direct uploads (tests/e2e/collection-types.spec.ts pins them).
     const problem = collectionImageProblem(file);
     if (problem) {
-      setError(`That image could not be used: ${problem}.`);
+      setError(
+        file.size > 0 && problem.startsWith("larger than")
+          ? "That image is larger than 5 MB. Try a smaller one."
+          : problem.startsWith("use a")
+            ? "Upload a JPG, PNG or WebP image."
+            : `That image could not be used: ${problem}.`,
+      );
       return;
     }
 
