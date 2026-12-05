@@ -5,7 +5,11 @@ import {
   getPublicCollection,
   getPublicCollectionFields,
   getPublicCollectionItems,
+  getPublicCollectionProgress,
+  getPublicCollectionStock,
   getPublicCollectionTiers,
+  setContributionDisplayChoice,
+  DatabaseError,
   type CollectionMemberContext,
 } from "@kolekto/db";
 import {
@@ -79,6 +83,9 @@ const CHECKOUT_ERROR_MESSAGES: Record<string, string> = {
   CONTACT_REQUIRED: "Enter your name, email address and phone number.",
   PAYMENT_IN_PROGRESS: "A payment for this is already in progress. Finish it, or wait a little while and try again.",
   CHECKOUT_KEY_REUSED: "Your order changed since you last pressed Pay. Press Pay again to continue.",
+  QUANTITY_INVALID: "Choose a whole number of each, between 1 and 1,000.",
+  DUPLICATE_LINE: "Something in your order appears twice. Refresh the page and try again.",
+  ANONYMITY_NOT_ALLOWED: "This campaign does not accept anonymous donations. Untick \"Donate anonymously\" to continue.",
 };
 
 /**
@@ -362,6 +369,8 @@ export async function submitContributionAction(
     answers: Record<string, string>;
     /** Generated once per checkout by the form (crypto.randomUUID). A double-click resends it and gets the same attempt back (D-25). */
     checkoutKey: string;
+    /** Fundraisers only: hide the giver's name in the public donation list. Refused where the host does not allow it. */
+    anonymous?: boolean;
   },
 ): Promise<ContributionResult> {
   if (typeof input.checkoutKey !== "string" || !UUID.test(input.checkoutKey)) {
@@ -375,7 +384,9 @@ export async function submitContributionAction(
       error:
         collection.status === "paused"
           ? "This collection is paused and is not accepting contributions right now."
-          : "This collection is closed and is no longer accepting contributions.",
+          : collection.status === "scheduled"
+            ? "This collection is not open for contributions yet."
+            : "This collection is closed and is no longer accepting contributions.",
     };
   }
 
@@ -427,13 +438,35 @@ export async function submitContributionAction(
   ).safeParse(input.answers);
   if (!answers.success) return { error: answers.error.issues[0]?.message ?? "Check your answers and try again" };
 
+  // A fundraiser's giver may ask not to be named publicly — only where the
+  // host allows it. Checked here for a clear message; the database refuses it
+  // again (ANONYMITY_NOT_ALLOWED) when the choice is recorded.
+  const isFundraiser = collection.category === "fundraiser";
+  const wantsAnonymous = isFundraiser && input.anonymous === true;
+  if (wantsAnonymous) {
+    const progress = await getPublicCollectionProgress(collection.collection_id);
+    if (!progress?.allow_anonymous) return { error: CHECKOUT_ERROR_MESSAGES.ANONYMITY_NOT_ALLOWED! };
+  }
+
+  // What is left right now, by the rule checkout itself applies. Used so the
+  // resolver refuses an order the stock can no longer cover with a clear
+  // message; the database re-checks under a row lock either way.
+  const stock =
+    collection.amount_model === "tiers" || collection.amount_model === "items"
+      ? await getPublicCollectionStock(collection.collection_id)
+      : [];
+  const remainingFor = (id: string, configured: number | null): number | null => {
+    const row = stock.find((entry) => entry.tier_id === id || entry.item_id === id);
+    return row ? row.remaining : configured;
+  };
+
   const tiers: ContributionTier[] =
     collection.amount_model === "tiers"
       ? (await getPublicCollectionTiers(collection.collection_id)).map((tier) => ({
           id: tier.tier_id,
           name: tier.name,
           priceKobo: kobo(tier.price_kobo),
-          quantityLimit: tier.quantity_limit,
+          quantityLimit: remainingFor(tier.tier_id, tier.quantity_limit),
           perOrderLimit: tier.per_order_limit,
         }))
       : [];
@@ -446,7 +479,7 @@ export async function submitContributionAction(
           id: item.item_id,
           name: item.name,
           priceKobo: kobo(item.price_kobo),
-          quantityAvailable: item.quantity_available,
+          quantityAvailable: remainingFor(item.item_id, item.quantity_available),
           maxPerOrder: item.max_per_order,
         }))
       : [];
@@ -568,6 +601,20 @@ export async function submitContributionAction(
     case "misconfigured":
       console.error(JSON.stringify({ msg: "checkout_misconfigured", reason: checkoutResult.reason }));
       return { error: "Payments are not available right now. Please try again later." };
+  }
+
+  // How this gift appears in the fundraiser's public donation list. Recorded
+  // before the checkout link is handed back, so it exists before any money
+  // can arrive. If it cannot be recorded, no link is given: pressing Continue
+  // again reuses the same attempt (same key) and records it then.
+  if (isFundraiser) {
+    try {
+      await setContributionDisplayChoice(payments.db, checkoutResult.reference, wantsAnonymous);
+    } catch (error) {
+      if (error instanceof DatabaseError && error.code === "ANONYMITY_NOT_ALLOWED") return { error: CHECKOUT_ERROR_MESSAGES.ANONYMITY_NOT_ALLOWED! };
+      console.error(JSON.stringify({ msg: "display_choice_not_recorded", collectionId: collection.collection_id }));
+      return { error: "Your donation could not be prepared. Press Continue again." };
+    }
   }
 
   const fees = checkoutResult.fees;

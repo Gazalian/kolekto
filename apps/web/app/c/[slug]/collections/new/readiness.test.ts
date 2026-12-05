@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { flowFor } from "./flows.ts";
-import { eventEndProblem, rangeProblem, resumeStep, sectionReady, stepReady, windowProblem, type WizardSnapshot } from "./readiness.ts";
+import {
+  eventEndProblem,
+  problemSectionIn,
+  rangeProblem,
+  resumeStep,
+  sectionReady,
+  stepForProblemSection,
+  stepReady,
+  windowProblem,
+  type WizardSnapshot,
+} from "./readiness.ts";
 
 const blank: WizardSnapshot = {
   name: "",
@@ -102,5 +112,64 @@ describe("where a resumed draft opens", () => {
 
   it("never opens on the type picker", () => {
     expect(resumeStep(fixed, 0, complete)).toBe(1);
+  });
+});
+
+describe("whole numbers, lengths and schedules", () => {
+  const tiered = flowFor("tiered");
+  const items = flowFor("items");
+  const recurring = flowFor("recurring");
+  const fundraiser = flowFor("fundraiser");
+
+  it("refuses letters, decimals and out-of-range limits on a package", () => {
+    const tier = { name: "Gold", price: "50000" };
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, quantityLimit: "12a" }] }, tiered)).toBe(false);
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, quantityLimit: "1.5" }] }, tiered)).toBe(false);
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, quantityLimit: "0" }] }, tiered)).toBe(false);
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, perOrderLimit: "1001" }] }, tiered)).toBe(false);
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, quantityLimit: "40", perOrderLimit: "" }] }, tiered)).toBe(true);
+  });
+
+  it("lets an item have none in stock but not a negative or lettered count", () => {
+    const item = { name: "Blue", price: "35000" };
+    expect(sectionReady("items", { ...blank, items: [{ ...item, quantityAvailable: "0" }] }, items)).toBe(true);
+    expect(sectionReady("items", { ...blank, items: [{ ...item, quantityAvailable: "-1" }] }, items)).toBe(false);
+    expect(sectionReady("items", { ...blank, items: [{ ...item, maxPerOrder: "two" }] }, items)).toBe(false);
+  });
+
+  it("holds descriptions to the limits the server holds them to", () => {
+    expect(sectionReady("basics", { ...blank, name: "Levy", description: "x".repeat(2000) }, fixed)).toBe(true);
+    expect(sectionReady("basics", { ...blank, name: "Levy", description: "x".repeat(2001) }, fixed)).toBe(false);
+    const tier = { name: "Gold", price: "50000" };
+    expect(sectionReady("packages", { ...blank, tiers: [{ ...tier, description: "x".repeat(501) }] }, tiered)).toBe(false);
+    const story = { what: "x".repeat(2001), why: "", impact: "" };
+    expect(sectionReady("story", { ...blank, name: "Health post", story }, fundraiser)).toBe(false);
+    expect(sectionReady("story", { ...blank, name: "Health post", story: { ...story, what: "Roof" } }, fundraiser)).toBe(true);
+  });
+
+  it("needs a real repeat interval instead of quietly saving 1", () => {
+    const schedule = (intervalCount: string, dueAfterDays = "0") => ({ ...blank, recurrence: { intervalCount, dueAfterDays } });
+    expect(sectionReady("schedule", schedule(""), recurring)).toBe(false);
+    expect(sectionReady("schedule", schedule("0"), recurring)).toBe(false);
+    expect(sectionReady("schedule", schedule("13"), recurring)).toBe(false);
+    expect(sectionReady("schedule", schedule("3", "181"), recurring)).toBe(false);
+    expect(sectionReady("schedule", schedule("3", "7"), recurring)).toBe(true);
+  });
+});
+
+describe("where a publish problem sends the host", () => {
+  it("maps each database section to the step that asks for it", () => {
+    expect(stepForProblemSection(fixed, "basics")).toBe(1);
+    expect(stepForProblemSection(fixed, "amount")).toBe(2);
+    expect(stepForProblemSection(fixed, "audience")).toBe(3);
+    expect(stepForProblemSection(flowFor("tiered"), "tiers")).toBe(2);
+    expect(stepForProblemSection(flowFor("ticketing"), "event")).toBe(1);
+  });
+
+  it("goes nowhere for a section this flow does not ask, or one it does not know", () => {
+    expect(stepForProblemSection(fixed, "tiers")).toBeNull();
+    expect(stepForProblemSection(fixed, "something-new")).toBeNull();
+    expect(problemSectionIn(flowFor("tiered").steps[1]!, "tiers")).toBe("packages");
+    expect(problemSectionIn(fixed.steps[0]!, "amount")).toBeNull();
   });
 });

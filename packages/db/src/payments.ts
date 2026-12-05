@@ -125,6 +125,27 @@ export async function createPaymentAttempt(
   return rows[0]!;
 }
 
+// ── Public display choice (20261201100000) ──────────────────────────────────
+
+/**
+ * Records whether the giver behind this attempt is named in a fundraiser's
+ * public activity. The database refuses `anonymous = true` where the
+ * collection does not allow it (ANONYMITY_NOT_ALLOWED) and freezes the choice
+ * once the contribution exists. Returns the choice now recorded.
+ */
+export async function setContributionDisplayChoice(
+  db: PaymentDb,
+  reference: string,
+  anonymous: boolean,
+): Promise<boolean> {
+  const rows = await call(db, (tx) =>
+    tx<{ anonymous: boolean }[]>`
+      select app.set_contribution_display_choice(${reference}, ${anonymous}) as anonymous
+    ` as Promise<{ anonymous: boolean }[]>,
+  );
+  return rows[0]!.anonymous;
+}
+
 // ── Small transitions ───────────────────────────────────────────────────────
 
 export async function markPaymentAttemptInitialized(

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { flowFor } from "../../apps/web/app/c/[slug]/collections/new/flows.ts";
 import { signInAsNewUser } from "./helpers/auth.ts";
 import { futureEventStart } from "./helpers/collection-detail.ts";
+import { forgeQuantityOnTheWire } from "./helpers/forge.ts";
 import { chooseFeeBearer, openWizard, stepCount, walkWizard } from "./helpers/wizard.ts";
 
 /**
@@ -220,7 +221,7 @@ test("the review previews the real public page, not a mock-up of one", async ({ 
     fill: {
       story: async (p) => {
         await p.getByLabel("What are you raising money for?").fill("Rebuild the Health Post");
-        await p.getByLabel("What is this for?").fill("The roof came down in the last storm.");
+        await p.getByRole("textbox", { name: "What is this for?" }).fill("The roof came down in the last storm.");
       },
       goal: async (p) => {
         await p.getByLabel("Fundraising goal").fill("2000000");
@@ -295,19 +296,26 @@ test("a per-order limit set during creation is enforced by the server", async ({
   await contributor.goto(`/${slug}/founders-breakfast-2026`);
   await contributor.waitForLoadState("networkidle");
 
-  // Select the ticket first (ticketing's public page is a checkbox basket,
-  // not a radio group — the quantity field, and its limit hint, only appear
-  // once a type is chosen).
-  await contributor.getByRole("checkbox").first().check();
-  await expect(contributor.getByText("Up to 2 per order.")).toBeVisible();
+  // Select the ticket first (ticketing's public page is a basket of ticket
+  // cards, not a radio group — each type is added to the order, then its
+  // quantity stepper appears). The limit set during creation is shown...
+  await expect(contributor.getByText("Max 2 per order")).toBeVisible();
+  await contributor.getByRole("button", { name: "Add Regular" }).click();
+  await contributor.getByRole("button", { name: "One more Regular" }).click();
+  // ...and the browser stops at it.
+  await expect(contributor.getByRole("status", { name: "2 Regular" })).toBeVisible();
+  await expect(contributor.getByRole("button", { name: "One more Regular" })).toBeDisabled();
+  await expect(contributor.getByText("That is the most one order can take.")).toBeVisible();
 
-  // ...and the SERVER refuses more, whatever the browser sends.
-  await contributor.getByLabel(/How many/).fill("5");
+  // ...and the SERVER refuses more, whatever the browser sends: the order
+  // leaves the page asking for 2 and is rewritten to 5 on the wire.
+  const forged = await forgeQuantityOnTheWire(contributor, 2, 5);
   await contributor.getByLabel("Full name").fill("Ada Obi");
   await contributor.getByLabel("Email address").fill("contributor@example.test");
   await contributor.getByLabel("Phone number").fill("+2348011112222");
   await contributor.getByRole("button", { name: "Continue" }).click();
   await expect(contributor.getByText(/at most 2 of "Regular" in one order/i)).toBeVisible();
+  expect(forged(), "the over-limit order must actually have reached the server").toBe(true);
 
   await anonymous.close();
 });

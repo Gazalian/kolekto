@@ -1,10 +1,52 @@
 "use client";
 
-import { Banner, Button, SelectField, TextField } from "@kolekto/ui";
+import { fromNaira } from "@kolekto/domain";
+import { Banner, Button, Money, SelectField, TextField } from "@kolekto/ui";
 import { useState, useTransition } from "react";
 import { forgetMemberAction, submitContributionAction, type ContributionResult } from "./actions.ts";
 import { FindYourself, type IdentifiedMember } from "./FindYourself.tsx";
 import { payerDetailsAfterIdentification } from "./membership-id-flow.ts";
+import { ProductCard } from "./ProductCard.tsx";
+import { naira } from "../../../lib/collection-display.ts";
+import { clampQuantity, quantityCeiling } from "../../../lib/fundraising.ts";
+import { RichText } from "../../../lib/rich-text.tsx";
+
+/** The running total under a basket. Display only — the server prices the order. */
+function OrderTotal({ label, total, feesNote }: { label: string; total: string; feesNote: boolean }) {
+  return (
+    <div className="sticky bottom-3 z-10 flex items-center justify-between gap-3 rounded-[var(--radius-lg)] bg-[var(--color-ink)] px-4 py-3 text-[var(--color-on-ink)] shadow-[var(--shadow-lg)]">
+      <span className="flex flex-col">
+        <span className="text-sm font-semibold">{label}</span>
+        <span className="text-xs text-[var(--color-on-ink-muted)]">
+          {feesNote ? "Any fees are shown before you pay." : "Confirmed when you continue."}
+        </span>
+      </span>
+      <Money value={total} size="lg" weight="extrabold" />
+    </div>
+  );
+}
+
+/**
+ * What the typed amount reads as, or why it cannot be used — for display
+ * only. Parsed by `fromNaira`, the one money parser (ADR 0003); the server
+ * parses and checks it again before a payment starts.
+ */
+function readAmount(
+  text: string,
+  minAmount: string | null,
+  maxAmount: string | null,
+): { preview: string | null; problem: string | null } {
+  if (text.trim() === "") return { preview: null, problem: null };
+  try {
+    const value = fromNaira(text);
+    if (value <= 0n) return { preview: null, problem: "Enter an amount above zero." };
+    if (minAmount && value < fromNaira(minAmount)) return { preview: null, problem: `The smallest amount is ${minAmount}.` };
+    if (maxAmount && value > fromNaira(maxAmount)) return { preview: null, problem: `The largest amount is ${maxAmount}.` };
+    return { preview: naira(value), problem: null };
+  } catch {
+    return { preview: null, problem: "Enter an amount in naira, for example 5000." };
+  }
+}
 
 /**
  * The contributor's form. Three rules it follows, all of them product
@@ -23,8 +65,12 @@ interface PublicTier {
   name: string;
   description: string | null;
   price: string;
-  /** How many remain. `null` is unlimited. Shown only when the collection allows more than one option per order. */
+  /** Integer kobo as digits — only to show a running total. The server prices the order. */
+  priceKobo: string;
+  /** How many exist in all. `null` is unlimited. */
   quantityLimit: number | null;
+  /** How many are left right now (app.get_public_collection_stock). `null` is unlimited. */
+  remaining: number | null;
   /** Most of this option one order may take. `null` is unbounded. */
   perOrderLimit: number | null;
 }
@@ -34,10 +80,18 @@ interface PublicItem {
   name: string;
   description: string | null;
   price: string;
-  /** Shown so a contributor knows what is left before choosing. The server decides what is actually allowed. */
+  /** Integer kobo as digits — only to show a running total. The server prices the order. */
+  priceKobo: string;
   quantityAvailable: number | null;
+  /** How many are left right now. Shown so a contributor knows before choosing; the server decides what is allowed. */
+  remaining: number | null;
   maxPerOrder: number | null;
   imageUrl: string | null;
+}
+
+/** A running total, for display only: integer kobo, never a float (ADR 0003). */
+function basketTotal(lines: { priceKobo: string; quantity: number }[]): bigint {
+  return lines.reduce((sum, line) => sum + BigInt(line.priceKobo) * BigInt(line.quantity), 0n);
 }
 
 interface PublicField {
@@ -65,9 +119,21 @@ export function ContributeForm({
   thankYouMessage,
   organiser,
   paymentEnabled = false,
+  isFundraiser = false,
+  allowAnonymous = false,
+  showActivity = false,
+  storefront = false,
 }: {
+  /** A catalogue page: the products fill the width and the checkout sits beside them on a wide screen. */
+  storefront?: boolean;
   communitySlug: string;
   collectionSlug: string;
+  /** A fundraiser: amounts are "donations", presets lead, and the giver may choose how they appear publicly. */
+  isFundraiser?: boolean;
+  /** The host lets givers stay anonymous on the public page. */
+  allowAnonymous?: boolean;
+  /** The page lists recent donations, so a giver should be told how they will appear. */
+  showActivity?: boolean;
   /** `public` means anyone with the link. Anything else means a named list, and the contributor identifies first. */
   audienceMode: "all_members" | "groups" | "selected_members" | "public";
   amountModel: "fixed" | "open_amount" | "tiers" | "per_member" | "items";
@@ -78,6 +144,7 @@ export function ContributeForm({
   fixedAmount: string | null;
   minAmount: string | null;
   maxAmount: string | null;
+  /** One-tap amounts, already chosen and formatted by the page ("₦5,000"). */
   suggestedAmounts: string[];
   tiers: PublicTier[];
   items: PublicItem[];
@@ -101,17 +168,20 @@ export function ContributeForm({
   // Ticketing only: tierId (above) selects a plain "choose one" collection's
   // single option; this holds a basket of several, each with its own
   // quantity, keyed by tier id — only every populated when `allowMultipleTiers`.
-  const [tierQuantities, setTierQuantities] = useState<Record<string, string>>({});
+  const [tierQuantities, setTierQuantities] = useState<Record<string, number>>({});
   // One name per ticket unit, when the event asks for it — index-aligned to
   // "however many tickets are in the basket right now", not to any one tier.
   const [attendeeNames, setAttendeeNames] = useState<string[]>([]);
   // An item order is a basket: item id → quantity, for as many items as the
   // contributor wants. `itemId`/`quantity` remain for nothing but the legacy
   // single-line shape the resolver still accepts.
-  const [itemQuantities, setItemQuantities] = useState<Record<string, string>>({});
+  const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
   const [itemId] = useState("");
   const [quantity] = useState("1");
   const [amount, setAmount] = useState("");
+  // Shown by name in the public donation list unless the giver opts out. Only
+  // offered where the host allows it; the database refuses it elsewhere.
+  const [anonymous, setAnonymous] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<ContributionResult["summary"] | null>(null);
@@ -137,6 +207,10 @@ export function ContributeForm({
 
   /** How many distinct items are in the basket — not how many units. */
   const orderedItemCount = Object.keys(itemQuantities).length;
+  /** How many units, across every item in the basket. */
+  const orderedUnits = Object.values(itemQuantities).reduce((sum, qty) => sum + qty, 0);
+  const { preview: amountPreview, problem: amountProblem } =
+    amountModel === "open_amount" ? readAmount(amount, minAmount, maxAmount) : { preview: null, problem: null };
 
   /**
    * One label per ticket unit, named after the ticket type it belongs to —
@@ -197,10 +271,10 @@ export function ContributeForm({
 
   if (done) {
     return (
-      <div className="flex flex-col gap-4 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
-        <h2 className="text-lg font-semibold text-[var(--color-text)]">{payment ? `Review and pay, ${done.contributorName}` : `Your details are checked, ${done.contributorName}`}</h2>
+      <div className="k-rise flex flex-col gap-5">
+        <h2 className="text-[22px] font-extrabold leading-7 tracking-[-0.03em] text-[var(--color-text)]">{payment ? `Review and pay, ${done.contributorName}` : `Your details are checked, ${done.contributorName}`}</h2>
 
-        <dl className="divide-y divide-[var(--color-border)]">
+        <dl className="divide-y divide-dashed divide-[var(--color-border)]">
           {done.memberName && (
             <div className="flex justify-between gap-3 py-2 text-sm">
               <dt className="text-[var(--color-text-muted)]">Contributing as</dt>
@@ -273,7 +347,7 @@ export function ContributeForm({
         {/* Fee review (D-28). Every figure comes from the server, frozen on the
             payment attempt when it was created (D-16); the form only shows them. */}
         {payment && (
-          <dl className="divide-y divide-[var(--color-border)] rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] px-4">
+          <dl className="divide-y divide-dashed divide-[var(--color-border-strong)] rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] px-4">
             <div className="flex justify-between gap-3 py-2 text-sm">
               <dt className="text-[var(--color-text-muted)]">Contribution</dt>
               <dd className="font-medium text-[var(--color-text)]">{payment.fees.contribution}</dd>
@@ -290,9 +364,11 @@ export function ContributeForm({
                 </div>
               </>
             )}
-            <div className="flex justify-between gap-3 py-2 text-sm">
-              <dt className="font-semibold text-[var(--color-text)]">Total to pay</dt>
-              <dd className="font-semibold text-[var(--color-text)]">{payment.fees.totalPayable}</dd>
+            <div className="flex items-end justify-between gap-3 py-3 text-sm">
+              <dt className="pb-1 font-bold text-[var(--color-text)]">Total to pay</dt>
+              <dd className="text-[var(--color-primary-strong)]">
+                <Money value={payment.fees.totalPayable} size="lg" weight="extrabold" />
+              </dd>
             </div>
             {!payment.feesAddedToTotal && (
               <p className="py-2 text-xs text-[var(--color-text-muted)]">{organiser} covers the payment fees.</p>
@@ -305,6 +381,7 @@ export function ContributeForm({
         {payment ? (
           <div className="flex flex-col gap-2">
             <Button
+              size="lg"
               disabled={redirecting}
               onClick={() => {
                 setRedirecting(true);
@@ -337,8 +414,8 @@ export function ContributeForm({
         ...(allowMultipleTiers
           ? {
               tierSelections: Object.entries(tierQuantities)
-                .filter(([, qty]) => qty.trim() !== "")
-                .map(([id, qty]) => ({ tierId: id, quantity: qty })),
+                .filter(([, qty]) => qty >= 1)
+                .map(([id, qty]) => ({ tierId: id, quantity: String(qty) })),
             }
           : {}),
         ...(collectAttendeeDetails && ticketQuantityTotal > 0
@@ -350,8 +427,8 @@ export function ContributeForm({
         ...(orderedItemCount > 0
           ? {
               itemSelections: Object.entries(itemQuantities)
-                .filter(([, qty]) => qty.trim() !== "")
-                .map(([id, qty]) => ({ itemId: id, quantity: qty })),
+                .filter(([, qty]) => qty >= 1)
+                .map(([id, qty]) => ({ itemId: id, quantity: String(qty) })),
             }
           : {}),
         answers,
@@ -372,24 +449,89 @@ export function ContributeForm({
     });
   }
 
+  // The catalogue. Beside the checkout on a wide storefront page; in line otherwise.
+  const catalog = (
+    <>
+        {amountModel === "items" && (
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">What are you ordering?</legend>
+            <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
+              {items.map((item) => {
+                const ceiling = quantityCeiling(item.maxPerOrder, item.remaining ?? item.quantityAvailable);
+                const chosen = itemQuantities[item.id] ?? null;
+                return (
+                  <ProductCard
+                    key={item.id}
+                    name={item.name}
+                    description={item.description}
+                    price={item.price}
+                    imageUrl={item.imageUrl}
+                    showImageSlot
+                    remaining={item.remaining ?? item.quantityAvailable}
+                    perOrderLimit={item.maxPerOrder}
+                    ceiling={ceiling}
+                    quantity={chosen}
+                    subtotal={chosen ? naira(BigInt(item.priceKobo) * BigInt(chosen)) : null}
+                    addLabel="Add to order"
+                    onAdd={() => setItemQuantities((current) => ({ ...current, [item.id]: 1 }))}
+                    onQuantityChange={(next) =>
+                      setItemQuantities((current) => ({ ...current, [item.id]: clampQuantity(next, 1, Math.max(1, ceiling)) }))
+                    }
+                    onRemove={() =>
+                      setItemQuantities((current) => {
+                        const next = { ...current };
+                        delete next[item.id];
+                        return next;
+                      })
+                    }
+                  />
+                );
+              })}
+            </div>
+  
+            {orderedItemCount > 0 && (
+              <OrderTotal
+                label={`${orderedUnits} item${orderedUnits === 1 ? "" : "s"} in your order`}
+                total={naira(
+                  basketTotal(
+                    items
+                      .filter((item) => (itemQuantities[item.id] ?? 0) > 0)
+                      .map((item) => ({ priceKobo: item.priceKobo, quantity: itemQuantities[item.id]! })),
+                  ),
+                )}
+                feesNote={paymentEnabled}
+              />
+            )}
+          </fieldset>
+        )}
+  
+    </>
+  );
+
   return (
     <form
-      className="flex flex-col gap-6"
+      className={
+        storefront
+          ? "grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_360px] @4xl:items-start"
+          : "flex flex-col gap-6"
+      }
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
+      {storefront && <div className="min-w-0">{catalog}</div>}
+      <div className={storefront ? "flex min-w-0 flex-col gap-6 @4xl:sticky @4xl:top-6" : "contents"}>
       {amountModel === "tiers" && !allowMultipleTiers && (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-semibold text-[var(--color-text)]">What are you paying for?</legend>
+          <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">What are you paying for?</legend>
           {tiers.map((tier) => (
             <label
               key={tier.id}
               className={
                 tierId === tier.id
-                  ? "flex cursor-pointer items-start gap-3 rounded-[var(--radius-md)] border-2 border-[var(--color-primary)] p-3"
-                  : "flex cursor-pointer items-start gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3"
+                  ? "relative flex cursor-pointer items-start gap-3 rounded-[var(--radius-lg)] bg-[var(--color-surface)] transition-colors duration-[var(--duration-fast)] border-2 border-[var(--color-primary)] bg-[var(--color-success-bg)] p-[14px]"
+                  : "relative flex cursor-pointer items-start gap-3 rounded-[var(--radius-lg)] bg-[var(--color-surface)] transition-colors duration-[var(--duration-fast)] border border-[var(--color-border)] p-[15px] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-hover)]"
               }
             >
               <input
@@ -398,16 +540,14 @@ export function ContributeForm({
                 value={tier.id}
                 checked={tierId === tier.id}
                 onChange={() => setTierId(tier.id)}
-                className="mt-1 h-4 w-4"
+                className="mt-1 h-5 w-5 shrink-0"
               />
               <span className="flex flex-1 flex-col">
                 <span className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-[var(--color-text)]">{tier.name}</span>
-                  <span className="text-sm font-medium text-[var(--color-text)]">{tier.price}</span>
+                  <span className="font-bold text-[var(--color-text)]">{tier.name}</span>
+                  <span className="shrink-0 text-[15px] font-extrabold tabular-nums text-[var(--color-primary-strong)]">{tier.price}</span>
                 </span>
-                {tier.description && (
-                  <span className="text-sm text-[var(--color-text-muted)]">{tier.description}</span>
-                )}
+                <RichText compact source={tier.description} className="text-sm text-[var(--color-text-muted)]" />
               </span>
             </label>
           ))}
@@ -419,73 +559,60 @@ export function ContributeForm({
           exactly one. The server sums and enforces every limit; this only
           collects the choice. */}
       {amountModel === "tiers" && allowMultipleTiers && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-semibold text-[var(--color-text)]">Which tickets?</legend>
-          {tiers.map((tier) => {
-            const selected = tier.id in tierQuantities;
-            const soldOut = tier.quantityLimit === 0;
-            return (
-              <div
-                key={tier.id}
-                className={
-                  selected
-                    ? "flex flex-col gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-primary)] p-3"
-                    : soldOut
-                      ? "flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 opacity-60"
-                      : "flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3"
-                }
-              >
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    disabled={soldOut}
-                    onChange={(event) =>
-                      setTierQuantities((current) => {
-                        const next = { ...current };
-                        if (event.target.checked) next[tier.id] = "1";
-                        else delete next[tier.id];
-                        return next;
-                      })
-                    }
-                    className="mt-1 h-4 w-4"
-                  />
-                  <span className="flex flex-1 flex-col">
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="font-medium text-[var(--color-text)]">{tier.name}</span>
-                      <span className="text-sm font-medium text-[var(--color-text)]">{tier.price}</span>
-                    </span>
-                    {tier.description && (
-                      <span className="text-sm text-[var(--color-text-muted)]">{tier.description}</span>
-                    )}
-                    {tier.quantityLimit !== null && (
-                      <span className="text-xs text-[var(--color-text-muted)]">
-                        {soldOut ? "Sold out" : `${tier.quantityLimit} left`}
-                      </span>
-                    )}
-                  </span>
-                </label>
-                {selected && (
-                  <TextField
-                    label={`How many ${tier.name}?`}
-                    inputMode="numeric"
-                    value={tierQuantities[tier.id] ?? "1"}
-                    required
-                    hint={tier.perOrderLimit ? `Up to ${tier.perOrderLimit} per order.` : "A whole number."}
-                    onChange={(event) =>
-                      setTierQuantities((current) => ({ ...current, [tier.id]: event.target.value }))
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">Which tickets?</legend>
+          <div className="flex flex-col gap-3">
+            {tiers.map((tier) => {
+              const ceiling = quantityCeiling(tier.perOrderLimit, tier.remaining ?? tier.quantityLimit);
+              const chosen = tierQuantities[tier.id] ?? null;
+              return (
+                <ProductCard
+                  key={tier.id}
+                  name={tier.name}
+                  description={tier.description}
+                  price={tier.price}
+                  imageUrl={null}
+                  showImageSlot={false}
+                  remaining={tier.remaining ?? tier.quantityLimit}
+                  perOrderLimit={tier.perOrderLimit}
+                  ceiling={ceiling}
+                  quantity={chosen}
+                  subtotal={chosen ? naira(BigInt(tier.priceKobo) * BigInt(chosen)) : null}
+                  unit="ticket"
+                  onAdd={() => setTierQuantities((current) => ({ ...current, [tier.id]: 1 }))}
+                  onQuantityChange={(next) =>
+                    setTierQuantities((current) => ({ ...current, [tier.id]: clampQuantity(next, 1, Math.max(1, ceiling)) }))
+                  }
+                  onRemove={() =>
+                    setTierQuantities((current) => {
+                      const next = { ...current };
+                      delete next[tier.id];
+                      return next;
+                    })
+                  }
+                />
+              );
+            })}
+          </div>
+          {ticketQuantityTotal > 0 && (
+            <OrderTotal
+              label={`${ticketQuantityTotal} ticket${ticketQuantityTotal === 1 ? "" : "s"}`}
+              total={naira(
+                basketTotal(
+                  tiers
+                    .filter((tier) => (tierQuantities[tier.id] ?? 0) > 0)
+                    .map((tier) => ({ priceKobo: tier.priceKobo, quantity: tierQuantities[tier.id]! })),
+                ),
+              )}
+              feesNote={paymentEnabled}
+            />
+          )}
         </fieldset>
       )}
 
       {amountModel === "tiers" && allowMultipleTiers && collectAttendeeDetails && ticketQuantityTotal > 0 && (
         <fieldset className="flex flex-col gap-3">
-          <legend className="mb-1 text-sm font-semibold text-[var(--color-text)]">
+          <legend className="mb-2 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">
             Who is each ticket for?
           </legend>
           <p className="text-xs text-[var(--color-text-muted)]">
@@ -510,7 +637,7 @@ export function ContributeForm({
       )}
 
       {member && (
-        <section className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+        <section className="flex flex-col gap-3 rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
@@ -546,11 +673,11 @@ export function ContributeForm({
               It is not their member ID, which follows them across every
               collection this community ever runs. */}
           {member.reference && (
-            <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border-strong)] px-3 py-2">
+            <div className="rounded-[var(--radius-md)] border-2 border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] px-4 py-3">
               <p className="text-xs uppercase tracking-wide text-[var(--color-text-muted)]">
                 Your reference for this collection
               </p>
-              <p className="font-mono text-lg font-semibold text-[var(--color-text)]">{member.reference}</p>
+              <p className="font-mono text-xl font-semibold tracking-[0.06em] text-[var(--color-text)]">{member.reference}</p>
               <p className="text-xs text-[var(--color-text-muted)]">
                 Quote this if you need to ask {organiser} about your contribution.
               </p>
@@ -595,136 +722,109 @@ export function ContributeForm({
           each with its own quantity. The subtotals shown here are a
           convenience — the server re-derives every one of them from the
           collection's own prices before anything is owed. */}
-      {amountModel === "items" && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-semibold text-[var(--color-text)]">What are you ordering?</legend>
-          {items.map((item) => {
-            const soldOut = item.quantityAvailable === 0;
-            const chosen = item.id in itemQuantities;
-            return (
-              <div
-                key={item.id}
-                className={
-                  chosen
-                    ? "flex flex-col gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-primary)] p-3"
-                    : soldOut
-                      ? "flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 opacity-60"
-                      : "flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3"
-                }
-              >
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={chosen}
-                    disabled={soldOut}
-                    onChange={(event) =>
-                      setItemQuantities((current) => {
-                        const next = { ...current };
-                        if (event.target.checked) next[item.id] = "1";
-                        else delete next[item.id];
-                        return next;
-                      })
-                    }
-                    className="mt-1 h-4 w-4"
-                  />
-                  {item.imageUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={item.imageUrl}
-                      alt=""
-                      className="h-14 w-14 flex-shrink-0 rounded-[var(--radius-sm)] border border-[var(--color-border)] object-cover"
-                    />
-                  )}
-                  <span className="flex flex-1 flex-col">
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="font-medium text-[var(--color-text)]">{item.name}</span>
-                      <span className="text-sm font-medium text-[var(--color-text)]">{item.price}</span>
-                    </span>
-                    {item.description && (
-                      <span className="text-sm text-[var(--color-text-muted)]">{item.description}</span>
-                    )}
-                    {item.quantityAvailable !== null && (
-                      <span className="text-xs text-[var(--color-text-muted)]">
-                        {soldOut ? "Sold out" : `${item.quantityAvailable} left`}
-                      </span>
-                    )}
-                  </span>
-                </label>
-                {chosen && (
-                  <TextField
-                    label={`How many ${item.name}?`}
-                    inputMode="numeric"
-                    value={itemQuantities[item.id] ?? "1"}
-                    required
-                    hint={item.maxPerOrder ? `Up to ${item.maxPerOrder} per person.` : "A whole number."}
-                    onChange={(event) =>
-                      setItemQuantities((current) => ({ ...current, [item.id]: event.target.value }))
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
+      {!storefront && catalog}
 
-          {orderedItemCount > 0 && (
-            <p className="text-sm text-[var(--color-text-muted)]">
-              {orderedItemCount} item{orderedItemCount === 1 ? "" : "s"} in this order. {organiser} confirms the
-              total when you continue.
+      {amountModel === "open_amount" && (
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">
+            {isFundraiser ? "Choose an amount" : "How much would you like to contribute?"}
+          </legend>
+          {suggestedAmounts.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {suggestedAmounts.map((suggestion) => {
+                const digits = suggestion.replace(/[₦,]/g, "");
+                const selected = amount.replace(/[₦,\s]/g, "") === digits;
+                return (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setAmount(digits)}
+                    className={
+                      selected
+                        ? "h-12 rounded-[var(--radius-md)] border-2 border-[var(--color-primary)] bg-[var(--color-success-bg)] px-2 text-[15px] font-extrabold tabular-nums text-[var(--color-success-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                        : "h-12 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-[15px] font-bold tabular-nums text-[var(--color-text)] transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-success-bg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                    }
+                  >
+                    {suggestion}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <TextField
+            label={suggestedAmounts.length > 0 ? "Or enter your own amount" : "Amount"}
+            inputMode="decimal"
+            placeholder="e.g. 5000"
+            value={amount}
+            required
+            {...(amountProblem ? { error: amountProblem } : {})}
+            hint={
+              minAmount && maxAmount
+                ? `Between ${minAmount} and ${maxAmount}.`
+                : minAmount
+                  ? `${minAmount} or more.`
+                  : maxAmount
+                    ? `Up to ${maxAmount}.`
+                    : "Any amount, in naira."
+            }
+            onChange={(event) => setAmount(event.target.value)}
+          />
+          {amountPreview && !amountProblem && (
+            <p className="flex items-center justify-between rounded-[var(--radius-lg)] bg-[var(--color-ink)] px-4 py-3 text-[var(--color-on-ink)]">
+              <span className="text-sm font-semibold text-[var(--color-on-ink-muted)]">
+                {isFundraiser ? "Your donation" : "Your contribution"}
+              </span>
+              <Money value={amountPreview} size="lg" weight="extrabold" />
             </p>
           )}
         </fieldset>
       )}
 
-      {amountModel === "open_amount" && suggestedAmounts.length > 0 && (
+      {isFundraiser && (allowAnonymous || showActivity) && (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-semibold text-[var(--color-text)]">Common amounts</legend>
-          <div className="flex flex-wrap gap-2">
-            {suggestedAmounts.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                onClick={() => setAmount(suggestion.replace(/[₦,]/g, ""))}
-                className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-bg)]"
-              >
-                {suggestion}
-              </button>
-            ))}
-          </div>
-          <p className="text-xs text-[var(--color-text-muted)]">Or enter any other amount below.</p>
+          <legend className="sr-only">How your donation appears</legend>
+          {allowAnonymous ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 has-[:checked]:border-[var(--color-primary)] has-[:checked]:bg-[var(--color-success-bg)]">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-5 w-5 shrink-0"
+                checked={anonymous}
+                onChange={(event) => setAnonymous(event.target.checked)}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[15px] font-bold text-[var(--color-text)]">Donate anonymously</span>
+                <span className="text-sm text-[var(--color-text-muted)]">
+                  {showActivity
+                    ? "Your amount still appears in recent donations, but your name is not shown publicly. "
+                    : "Your name is not shown publicly. "}
+                  {organiser} still sees it in their records.
+                </span>
+              </span>
+            </label>
+          ) : null}
+          {showActivity && !anonymous && (
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Recent donations on this page show your first name and last initial (for example, &ldquo;Ada O.&rdquo;) with
+              your amount.
+            </p>
+          )}
         </fieldset>
-      )}
-
-      {amountModel === "open_amount" && (
-        <TextField
-          label="How much would you like to contribute?"
-          inputMode="decimal"
-          placeholder="e.g. 5000"
-          value={amount}
-          required
-          hint={
-            minAmount && maxAmount
-              ? `Between ${minAmount} and ${maxAmount}.`
-              : minAmount
-                ? `${minAmount} or more.`
-                : maxAmount
-                  ? `Up to ${maxAmount}.`
-                  : "Any amount, in naira."
-          }
-          onChange={(event) => setAmount(event.target.value)}
-        />
       )}
 
       {/* The collection's headline amount, shown only when this contributor
           has no obligation of their own to show instead. */}
       {amountModel === "fixed" && fixedAmount && !member?.expectedAmount && (
-        <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
-          <p className="text-sm text-[var(--color-text-muted)]">Amount</p>
-          <p className="text-xl font-semibold text-[var(--color-text)]">{fixedAmount}</p>
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] bg-[var(--color-ink)] px-5 py-4 text-[var(--color-on-ink)]">
+          <p className="text-sm font-semibold text-[var(--color-on-ink-muted)]">Amount</p>
+          <p>
+            <Money value={fixedAmount} size="lg" weight="extrabold" />
+          </p>
         </div>
       )}
 
       <fieldset className="flex flex-col gap-4">
-        <legend className="mb-2 text-sm font-semibold text-[var(--color-text)]">Your details</legend>
+        <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">Your details</legend>
         <TextField label="Full name" value={fullName} required onChange={(event) => setFullName(event.target.value)} />
         <TextField
           label="Email address"
@@ -750,7 +850,7 @@ export function ContributeForm({
 
       {fields.length > 0 && (
         <fieldset className="flex flex-col gap-4">
-          <legend className="mb-2 text-sm font-semibold text-[var(--color-text)]">
+          <legend className="mb-3 text-[15px] font-extrabold tracking-[-0.01em] text-[var(--color-text)]">
             {organiser} also needs to know
           </legend>
           {fields.map((field) =>
@@ -800,6 +900,7 @@ export function ContributeForm({
       <Button type="submit" size="lg" loading={isPending}>
         Continue
       </Button>
+      </div>
     </form>
   );
 }

@@ -51,7 +51,8 @@ export interface PublicCollection {
   story_what: string | null;
   story_why: string | null;
   story_impact: string | null;
-  status: "active" | "paused" | "closed";
+  /** "scheduled": published, opening on `starts_at`'s Lagos calendar day; no payment until then (20261130100000). */
+  status: "scheduled" | "active" | "paused" | "closed";
   display_options: Record<string, boolean>;
   fee_mode: "community_absorbs" | "contributor_pays";
   thank_you_message: string | null;
@@ -64,6 +65,8 @@ export interface PublicCollection {
   recurrence_interval: number | null;
   /** How many days after a period opens the charge is due. */
   recurrence_due_after_days: number | null;
+  /** When contributions open: 00:00 Africa/Lagos on the opening date (D-29). Null = open from publication. */
+  starts_at: Date | null;
 }
 
 export interface PublicCollectionTier {
@@ -120,6 +123,67 @@ export async function getPublicCollectionTiers(collectionId: string): Promise<Pu
 export async function getPublicCollectionItems(collectionId: string): Promise<PublicCollectionItem[]> {
   const rows = await withCallerContext(ANONYMOUS, (tx) =>
     tx<PublicCollectionItem[]>`select * from app.get_public_collection_items(${collectionId})`,
+  );
+  return [...rows];
+}
+
+// ── Live stock, gallery, progress, activity (20261201100000) ────────────────
+
+/** What is left of one limited tier or item right now — the remainder checkout itself uses. Unlimited rows are absent. */
+export interface PublicCollectionStock {
+  tier_id: string | null;
+  item_id: string | null;
+  remaining: number;
+}
+
+/** A display figure only: checkout re-checks stock under a row lock. */
+export async function getPublicCollectionStock(collectionId: string): Promise<PublicCollectionStock[]> {
+  const rows = await withCallerContext(ANONYMOUS, (tx) =>
+    tx<PublicCollectionStock[]>`select * from app.get_public_collection_stock(${collectionId})`,
+  );
+  return [...rows];
+}
+
+/** A fundraiser's gallery, in order. Empty for every other collection, and for a fundraiser that only has a cover. */
+export async function getPublicCollectionImages(collectionId: string): Promise<string[]> {
+  const rows = await withCallerContext(ANONYMOUS, (tx) =>
+    tx<{ url: string }[]>`select url from app.get_public_collection_images(${collectionId})`,
+  );
+  return rows.map((row) => row.url);
+}
+
+/**
+ * A fundraiser's public progress. Amounts are integer kobo as digit strings.
+ * Each figure is null when the host's display options hide it; the whole
+ * thing is null for anything but a published fundraiser.
+ */
+export interface PublicCollectionProgress {
+  /** Sum of applied contributions — the same rule the target-reached check uses. */
+  raised_kobo: string | null;
+  contribution_count: number | null;
+  target_kobo: string | null;
+  show_progress_bar: boolean;
+  allow_anonymous: boolean;
+  show_activity: boolean;
+}
+
+export async function getPublicCollectionProgress(collectionId: string): Promise<PublicCollectionProgress | null> {
+  const rows = await withCallerContext(ANONYMOUS, (tx) =>
+    tx<PublicCollectionProgress[]>`select * from app.get_public_collection_progress(${collectionId})`,
+  );
+  return rows[0] ?? null;
+}
+
+/** One recent gift. `display_name` is null for an anonymous giver (and for any gift with no recorded choice). */
+export interface PublicCollectionActivity {
+  display_name: string | null;
+  amount_kobo: string;
+  captured_at: Date;
+}
+
+export async function getPublicCollectionActivity(collectionId: string, limit = 20): Promise<PublicCollectionActivity[]> {
+  const rows = await withCallerContext(ANONYMOUS, (tx) =>
+    tx<PublicCollectionActivity[]>`select * from app.get_public_collection_activity(${collectionId}, ${limit})`,
   );
   return [...rows];
 }

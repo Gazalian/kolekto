@@ -5,6 +5,7 @@ import { ImagePlus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { removeCoverAction, uploadCoverAction } from "./actions.ts";
+import { FramedImage } from "../../../../components/FramedImage.tsx";
 
 /**
  * The flyer on a collection's public page (§33).
@@ -128,12 +129,12 @@ export function CoverUploader({
       {error && <Banner tone="danger">{error}</Banner>}
 
       {preview ? (
-        // An arbitrary uploaded image on a storage host, not a bundled asset.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
+        // The whole image, whatever its shape — as the public page shows it.
+        <FramedImage
           src={preview}
           alt={`Collection ${noun}`}
-          className="max-h-64 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] object-cover"
+          className="h-64 w-full border border-[var(--color-border)]"
+          rounded="rounded-[var(--radius-md)]"
         />
       ) : (
         <div className="flex h-32 items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] text-sm text-[var(--color-text-muted)]">

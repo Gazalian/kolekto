@@ -33,6 +33,9 @@
  *
  * A sixth stage emails withdrawal one-time codes (withdrawal-otp-delivery.ts),
  * behind the same email pause switch as notifications.
+ *
+ * A seventh opens scheduled collections on their opening date
+ * (collection-opening.ts), wherever this role may execute the function.
  */
 
 import { createEmailProviderAsync, type EmailProvider } from "@kolekto/adapters";
@@ -43,6 +46,12 @@ import postgres from "postgres";
 import { processNotificationMessage } from "./notification-processor.js";
 import { PAYMENT_SWEEP_INTERVAL_MS, paymentSweepAllowed, sweepLogLine, sweepPaymentAttempts, workerPaymentContext } from "./payment-sweep.ts";
 import { FEE_ALARM_INTERVAL_MS, feeAlarmAllowed, readFeeAlarms, summarizeFeeAlarms } from "./payment-fee-alarm.ts";
+import {
+  COLLECTION_OPENING_INTERVAL_MS,
+  collectionOpeningAllowed,
+  collectionOpeningLogLine,
+  openDueScheduledCollections,
+} from "./collection-opening.ts";
 import {
   SETTLEMENT_RELEASE_INTERVAL_MS,
   releaseDueSettlements,
@@ -305,6 +314,17 @@ async function main() {
   }
   let lastSettlementRelease = 0;
 
+  // Scheduled collections reaching their opening date (collection-opening.ts). Never fatal.
+  let collectionOpening = false;
+  try {
+    const decision = await collectionOpeningAllowed(sql);
+    collectionOpening = decision.enabled;
+    console.log(JSON.stringify({ msg: "collection_opening_state", enabled: decision.enabled, ...(decision.enabled ? {} : { reason: decision.reason }) }));
+  } catch (err) {
+    console.error(JSON.stringify({ msg: "collection_opening_state", enabled: false, reason: "probe_failed", error: safeErrorSummary(err) }));
+  }
+  let lastCollectionOpening = 0;
+
   // Withdrawal payouts (withdrawal-transfers.ts). Never fatal.
   let transfers: Awaited<ReturnType<typeof withdrawalTransfersAllowed>>["context"] = null;
   let transferDispatch = false;
@@ -464,6 +484,17 @@ async function main() {
         if (line) console.log(JSON.stringify(line));
       } catch (err) {
         console.error(JSON.stringify({ msg: "settlement_release_error", error: safeErrorSummary(err) }));
+      }
+    }
+
+    // ── Scheduled collections opening ────────────────────────────────────────
+    if (collectionOpening && Date.now() - lastCollectionOpening >= COLLECTION_OPENING_INTERVAL_MS) {
+      lastCollectionOpening = Date.now();
+      try {
+        const line = collectionOpeningLogLine(await openDueScheduledCollections(sql));
+        if (line) console.log(JSON.stringify(line));
+      } catch (err) {
+        console.error(JSON.stringify({ msg: "collection_opening_error", error: safeErrorSummary(err) }));
       }
     }
 

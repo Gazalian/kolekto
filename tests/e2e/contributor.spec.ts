@@ -8,6 +8,7 @@ import {
   INVALID_MEMBERSHIP_ID_MESSAGE,
   issueMembershipId,
 } from "./helpers/membership-id.ts";
+import { amountField } from "./helpers/amount.ts";
 import { sidebarLink } from "./helpers/nav.ts";
 import { expectPaymentReview } from "./helpers/payments.ts";
 import { openWizard, walkWizard, type StepFiller } from "./helpers/wizard.ts";
@@ -502,10 +503,11 @@ test("an open collection asks nobody to identify, and a closed one takes nothing
   await contributor.goto(`/${communitySlug}/building-fund-m7`);
   await contributor.waitForLoadState("networkidle");
 
-  await expect(contributor.getByText("Open to anyone with this link.")).toBeVisible();
+  // A fundraiser has its own page (session 76), and says the same thing in its own words.
+  await expect(contributor.getByText("Anyone with this link can donate — no account or membership needed.")).toBeVisible();
   await expect(contributor.getByRole("heading", { name: "Identify yourself" })).toBeHidden();
 
-  await contributor.getByLabel("How much would you like to contribute?").fill("7500");
+  await amountField(contributor).fill("7500");
   await contributor.getByLabel("Full name").fill("Ada Obi");
   await contributor.getByLabel("Email address").fill("contributor@example.test");
   await contributor.getByLabel("Phone number").fill("+2348011110501");

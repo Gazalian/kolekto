@@ -98,7 +98,7 @@ test("mobile: items wizard, 390px", async ({ page }) => {
       items: async (p) => {
         await noOverflow(p, "items catalogue");
         await p.screenshot({ path: "/tmp/kolekto-qa/mobile-screens/items-01-catalogue.png", fullPage: true });
-        await p.getByLabel("Item").first().fill("Polo shirt");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Polo shirt");
         await p.getByLabel("Price").first().fill("8000");
       },
     },
