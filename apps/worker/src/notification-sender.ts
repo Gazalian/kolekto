@@ -56,6 +56,7 @@ import { buildEmailMessage } from "./notification-send-message.ts";
 import {
   expireStaleDeliveries,
   isEmailSendingEnabled,
+  loadRecurringOutstanding,
   loadSendContext,
   readSendHealth,
   recordSenderHeartbeat,
@@ -186,9 +187,19 @@ export async function sendOneClaimed(sql: BaseSql, opts: SenderOptions): Promise
     return { outcome: "dead", deliveryId, errorCode: "eligibility_unverifiable" };
   }
 
+  // A recurring-collection reminder whose member owes nothing any more (paid
+  // since the organiser pressed Send, or the named period is settled) is not
+  // sent. already_paid is the reminder pipeline's existing stable code.
+  const outstanding =
+    sendCtx.eventType === "collection.remind_unpaid" ? await loadRecurringOutstanding(sql, deliveryId) : null;
+  if (outstanding !== null && Number(outstanding["count"] ?? 0) <= 0) {
+    await settleDelivery(sql, deliveryId, leaseToken, "dead", { errorCode: "already_paid" });
+    return { outcome: "dead", deliveryId, errorCode: "already_paid" };
+  }
+
   const eventCtx = {
     eventType: sendCtx.eventType,
-    payload: sendCtx.payload,
+    payload: outstanding !== null ? { ...sendCtx.payload, recurring_outstanding: outstanding } : sendCtx.payload,
     ...(opts.appBaseUrl !== undefined ? { appBaseUrl: opts.appBaseUrl } : {}),
   };
   if (!canSend(eventCtx)) {

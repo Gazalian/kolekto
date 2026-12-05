@@ -5,6 +5,7 @@ import { Badge, buttonClasses, EmptyState, Illustration, PageHeader, TextField }
 import { Gift, Plus } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { CollectionTicket } from "../../../../components/CollectionTicket.tsx";
 import {
   AMOUNT_MODEL_LABEL,
   describeAmount,
@@ -142,27 +143,27 @@ export function CollectionsClient({
             : {})}
         />
       ) : (
-        <ul className="flex flex-col gap-3">
-          {visible.map((collection) => (
-            <li key={collection.id}>
-              <Link
+        <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          {visible.map((collection, index) => (
+            <li key={collection.id} className="flex flex-col gap-2">
+              <CollectionTicket
                 href={`/c/${slug}/collections/${collection.slug}`}
-                className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 transition-colors hover:border-[var(--color-border-strong)]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-[var(--color-text)]">{collection.name}</span>
+                index={index}
+                name={collection.name}
+                category={collection.category}
+                coverUrl={collection.cover_image_url}
+                muted={collection.status === "closed" || collection.status === "archived"}
+                status={
                   <Badge tone={STATUS_TONE[collection.status as CollectionStatus]}>
                     {STATUS_LABEL[collection.status as CollectionStatus]}
                   </Badge>
-                </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--color-text-muted)]">
-                  <span>{AMOUNT_MODEL_LABEL[collection.amount_model]}</span>
-                  {/* A configured amount, labelled as one. Nothing on this
-                      screen says "collected" — no contribution exists yet. */}
-                  <span>Contribution: {describeAmount(collection)}</span>
-                  {collection.deadline_at && <span>Deadline: {formatDate(collection.deadline_at)}</span>}
-                </div>
-              </Link>
+                }
+                /* A configured amount, labelled as one. Nothing on this
+                   screen says "collected": no contribution exists yet. */
+                amountLabel={AMOUNT_MODEL_LABEL[collection.amount_model] ?? "Contribution"}
+                amount={describeAmount(collection)}
+                stub={collection.deadline_at ? <span>Deadline: {formatDate(collection.deadline_at)}</span> : <span>No deadline</span>}
+              />
               {/* A draft is unfinished work, so the first thing offered is
                   finishing it — not the management screens for a collection
                   nobody can see yet (M7.6 part A4). */}

@@ -23,7 +23,7 @@
  */
 
 import type { EmailMessage } from "@kolekto/adapters";
-import { formatNaira, kobo } from "@kolekto/domain";
+import { formatNaira, kobo, lagosCalendarDate } from "@kolekto/domain";
 
 // ── HTML escaping ────────────────────────────────────────────────────────────
 
@@ -46,6 +46,12 @@ export interface EventContext {
   readonly payload: Record<string, unknown>;
   /** Origin for links in the message (APP_BASE_URL). Required for collection announcements. */
   readonly appBaseUrl?: string;
+  /**
+   * Today in Lagos (`YYYY-MM-DD`), for wording that depends on the date
+   * ("due today", "overdue"). Defaults to the moment of rendering, which is
+   * the moment of sending. Tests pass it.
+   */
+  readonly today?: string;
 }
 
 function str(payload: Record<string, unknown>, key: string): string {
@@ -317,6 +323,89 @@ export function formatFixedAmount(payload: Record<string, unknown>): string {
   return formatNaira(kobo(raw));
 }
 
+/**
+ * A collection description as plain words. Descriptions are stored as
+ * Markdown (the web editor writes it; older ones are plain text, which passes
+ * through unchanged). An email shows text, so the formatting marks come out:
+ * "**Dues**" reads "Dues", "[the form](https://x)" reads "the form (https://x)".
+ * Escaping for HTML is still the caller's job, done afterwards.
+ */
+export function markdownToPlain(source: string): string {
+  return source
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1 ($2)")
+    .replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g, "$2")
+    .replace(/(^|[\s(])\*(?=\S)([^*\n]*?\S)\*(?=[\s).,;:!?]|$)/gm, "$1$2")
+    .replace(/\\([\\`*_{}[\]()#+\-.!~>|])/g, "$1");
+}
+
+// ── Recurring reminders: what is owed, period by period ─────────────────────
+//
+// `recurring_outstanding` is added by the sender at send time from
+// app.reminder_delivery_outstanding (never stored in the event payload), so a
+// reminder names only periods still unpaid when it leaves. Integer kobo.
+
+export interface OutstandingPeriod {
+  readonly label: string;
+  readonly amountKobo: string;
+  readonly dueOn: string;
+  readonly overdue: boolean;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "2027-01-05" → "5 January 2027". Anything else → "". */
+export function formatDueDate(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return "";
+  const month = MONTH_NAMES[Number(m[2]) - 1];
+  return month ? `${Number(m[3])} ${month} ${m[1]}` : "";
+}
+
+/** The periods a recurring reminder may name, or null when the payload has none. Defensive: the shape is checked, not trusted. */
+export function readOutstandingPeriods(payload: Record<string, unknown>): { periods: OutstandingPeriod[]; totalKobo: string } | null {
+  const raw = payload["recurring_outstanding"];
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const list = Array.isArray(record["periods"]) ? (record["periods"] as unknown[]) : [];
+  const periods: OutstandingPeriod[] = [];
+  for (const entry of list.slice(0, 24)) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+    const label = typeof e["label"] === "string" ? e["label"].slice(0, 60) : "";
+    const amount = String(e["amount_kobo"] ?? "");
+    if (!label || !/^[0-9]{1,15}$/.test(amount)) continue;
+    periods.push({ label, amountKobo: amount, dueOn: typeof e["due_on"] === "string" ? e["due_on"] : "", overdue: e["overdue"] === true });
+  }
+  const total = String(record["total_kobo"] ?? "");
+  if (periods.length === 0 || !/^[0-9]{1,15}$/.test(total)) return null;
+  return { periods, totalKobo: total };
+}
+
+/**
+ * Where one outstanding period stands on `today`, for the reminder's lead
+ * sentence. `overdue` comes from the database (past its due date and grace
+ * days); the rest is worked out from the due date.
+ */
+export function describeOutstandingPeriod(
+  period: Pick<OutstandingPeriod, "dueOn" | "overdue">,
+  today: string,
+): { lead: string; dueRow: string } {
+  const due = formatDueDate(period.dueOn);
+  if (period.overdue) {
+    return { lead: due ? `is overdue. It was due on ${due}` : "is overdue", dueRow: due ? `${due} (overdue)` : "" };
+  }
+  if (!due) return { lead: "is still outstanding", dueRow: "" };
+  if (period.dueOn === today) return { lead: "is due today", dueRow: `${due} (today)` };
+  if (period.dueOn > today) return { lead: `is due on ${due}`, dueRow: due };
+  return { lead: `was due on ${due} and is still outstanding`, dueRow: due };
+}
+
+function joinLabels(labels: readonly string[]): string {
+  if (labels.length <= 1) return labels[0] ?? "";
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
 function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
   const p = ctx.payload;
   const name = str(p, "collection_name");
@@ -324,7 +413,7 @@ function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
   if (!name || !link) return null;
 
   const community = str(p, "community_name") || "Your community";
-  const description = str(p, "collection_description").trim();
+  const description = markdownToPlain(str(p, "collection_description")).trim();
   const amount = formatFixedAmount(p);
   const deadline = str(p, "deadline_at") ? formatDeadline(str(p, "deadline_at")) : "";
   // Member announcements v2: optional organiser-authored message. Already
@@ -342,8 +431,39 @@ function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
   let lead: string;
   let cta: string;
   let note = "";
+  const owed = ctx.eventType === "collection.remind_unpaid" ? readOutstandingPeriods(p) : null;
+  const details: [string, string][] = [];
   switch (ctx.eventType) {
     case "collection.remind_unpaid":
+      if (owed) {
+        // A recurring plan: name the exact periods, amounts and due dates.
+        const labels = owed.periods.map((period) => period.label);
+        subject = `Payment reminder: ${name}`;
+        cta = "Pay now";
+        note = "If you have paid in the last few minutes, please ignore this message.";
+        if (owed.periods.length === 1) {
+          // One period: say plainly whether it is coming up, due today, past
+          // its due date, or overdue — never "outstanding" for all four.
+          const only = owed.periods[0]!;
+          const stands = describeOutstandingPeriod(only, ctx.today ?? lagosCalendarDate(new Date()));
+          if (only.overdue) subject = `Overdue payment: ${name}`;
+          lead = `This is a reminder from ${community} that your contribution to ${name} for ${labels[0]} ${stands.lead}.`;
+          details.push(["Amount due", formatNaira(kobo(only.amountKobo))]);
+          if (stands.dueRow) details.push(["Due date", stands.dueRow]);
+        } else {
+          lead = `This is a reminder from ${community} that your contributions to ${name} for ${joinLabels(labels)} are still outstanding.`;
+          details.push(["Outstanding periods", String(owed.periods.length)]);
+          details.push(["Total amount due", formatNaira(kobo(owed.totalKobo))]);
+          for (const period of owed.periods) {
+            const due = formatDueDate(period.dueOn);
+            details.push([
+              period.label,
+              `${formatNaira(kobo(period.amountKobo))}${due ? ` · due ${due}` : ""}${period.overdue ? " · overdue" : ""}`,
+            ]);
+          }
+        }
+        break;
+      }
       // An organiser chose this member from the unpaid list, and the worker
       // re-checked "still unpaid" when it queued the email. A payment can
       // still land between then and delivery, so the copy says so.
@@ -372,9 +492,10 @@ function renderCollectionAnnouncement(ctx: EventContext): RenderedEmail | null {
       cta = paymentPossible ? "View & pay" : "View and contribute";
   }
 
-  const details: [string, string][] = [];
-  if (amount) details.push(["Amount", amount]);
-  if (deadline) details.push(["Deadline", deadline]);
+  if (!owed) {
+    if (amount) details.push(["Amount", amount]);
+    if (deadline) details.push(["Deadline", deadline]);
+  }
 
   const footer = [
     `You are receiving this because you are on the member list of ${community}.`,
@@ -497,27 +618,39 @@ function renderPaymentEmail(ctx: EventContext): RenderedEmail {
       break;
     }
     case "payment.needs_review":
-      subject = `Payment received: ${collection}`;
-      lead = `We received your payment to ${collection} (${community}). The organiser needs to check it before it is applied, so it is not confirmed yet.`;
-      if (total) details.push(["Amount paid", total]);
+      // Session 80: parked for review is neither confirmed nor applied, and
+      // may not even hold money (a reversal, an unrecognised status): never
+      // "received", never "safe"; Kolekto, not the organiser, resolves it.
+      subject = `Payment being verified: ${collection}`;
+      lead = `Your payment to ${collection} (${community}) needs to be verified before it can be applied, so it is not confirmed yet.`;
+      if (total) details.push(["Amount", total]);
       if (reference) details.push(["Reference", reference]);
       after = [
-        "Your money is recorded and safe. You do not need to pay again.",
+        "Please don't pay again. Kolekto is looking into it and will email you once it is resolved.",
         "Quote the reference if you contact the organiser about this payment.",
       ];
       break;
     case "payment.failed":
       subject = `Payment not completed: ${collection}`;
+      // not_completed: the checkout ran out of time (abandoned past the hold,
+      // or still unconfirmed at the end of the check window). That is not a
+      // decline, and the payer may still have finished it.
       lead =
         str(p, "failure_kind") === "declined"
           ? `Your payment to ${collection} (${community}) was not successful.`
-          : `Your payment to ${collection} (${community}) was not completed in time, so it was cancelled.`;
+          : `Your payment to ${collection} (${community}) was not completed within the time allowed, so we closed it.`;
       if (total) details.push(["Amount", total]);
       if (reference) details.push(["Reference", reference]);
-      after = [
-        "We have not received this payment. You can start a new payment from the collection page.",
-        "If money left your account for this payment, contact the organiser and quote the reference.",
-      ];
+      after =
+        str(p, "failure_kind") === "declined"
+          ? [
+              "We have not received this payment. You can start a new payment from the collection page.",
+              "If money left your account for this payment, contact the organiser and quote the reference.",
+            ]
+          : [
+              "We have not received a payment for it. If you still want to pay, start a new payment from the collection page.",
+              "If you did complete it on the payment page, don't pay again: we will email your receipt once it is confirmed. If money left your account and you hear nothing, contact the organiser and quote the reference.",
+            ];
       if (collectionLink) link = { label: "Go to the collection", url: collectionLink };
       break;
     default: {

@@ -1,5 +1,6 @@
 "use client";
 
+import { describeDueDate, describeFrequency, describePlanEnd, formatPeriodDate } from "@kolekto/domain";
 import type {
   AuditLog,
   Collection,
@@ -12,7 +13,7 @@ import type {
   MemberGroup,
   Obligation,
 } from "@kolekto/db";
-import { BalanceArt, balanceTone, Badge, Banner, Button, Card, CardBody, Dialog, Eyebrow } from "@kolekto/ui";
+import { BalanceArt, balanceTone, Badge, Banner, Button, buttonClasses, Card, CardBody, Dialog, Eyebrow } from "@kolekto/ui";
 import { Eye, Settings } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
@@ -36,7 +37,7 @@ import {
   transitionCollectionStatusAction,
   announceCollectionUpdateAction,
 } from "../actions.ts";
-import type { AnnouncementRecipientPreview } from "@kolekto/db";
+import type { AnnouncementRecipientPreview, CollectionPublishProblem } from "@kolekto/db";
 import { ObligationsPanel } from "./ObligationsPanel.tsx";
 import { CheckInPanel, type CheckInPerson } from "./CheckInPanel.tsx";
 import { ExportPanel } from "./ExportPanel.tsx";
@@ -57,8 +58,11 @@ import {
 import { PaymentActivity, RecentActivity } from "./PaymentActivity.tsx";
 import { ShareCollectionButton } from "./ShareCollection.tsx";
 import { RemindersPanel } from "./RemindersPanel.tsx";
+import { RecurringPeriodsPanel } from "./RecurringPeriodsPanel.tsx";
 import type { ContributorView, OverviewView } from "./contributor-register.ts";
 import { hasUsablePayoutAccount, payoutAccountWaiting, withdrawBlock, type ExpectedView, type PayoutAccountView } from "./money-view.ts";
+import { RichText, richTextSummary } from "../../../../../lib/rich-text.tsx";
+import { FramedImage } from "../../../../../components/FramedImage.tsx";
 
 export interface ObligationRow {
   obligation: Obligation;
@@ -83,6 +87,10 @@ export interface CollectionPermissions {
   /** balance.view: settlement, withdrawals and the ledger. */
   canViewBalances: boolean;
   canRequestWithdrawal: boolean;
+  /** reminder.send: remind members who have not paid. The database checks it again. */
+  canRemind?: boolean;
+  /** collection.change_amount: ask for / approve a plan amount change (second approver). */
+  canChangeAmount?: boolean;
 }
 
 /** The transitions an officer can reach from here, in the order a person would want them. Mirrors app.transition_collection_status, which is what actually decides. */
@@ -138,6 +146,7 @@ export function CollectionDetailClient({
   tiers,
   fields,
   items,
+  galleryUrls = [],
   recurrence,
   cycles,
   roll,
@@ -158,6 +167,7 @@ export function CollectionDetailClient({
   contributorFirstPage,
   contributorTotal,
   referencesLocked,
+  publishProblems,
   permissions,
 }: {
   slug: string;
@@ -166,6 +176,8 @@ export function CollectionDetailClient({
   tiers: CollectionTier[];
   fields: CollectionField[];
   items: CollectionItem[];
+  /** A fundraiser's saved gallery (Settings). */
+  galleryUrls?: string[];
   recurrence: CollectionRecurrence | null;
   cycles: CollectionCycleRow[];
   /** The first page of the roll. The rest is fetched by the panel (M7.6 hardening). */
@@ -193,6 +205,12 @@ export function CollectionDetailClient({
   contributorTotal: number;
   /** Money has been confirmed: no new contributor references (Phase 7). */
   referencesLocked: boolean;
+  /**
+   * On a draft: what it still needs before it can be published
+   * (app.collection_publish_problems). Empty = ready; null = could not be read
+   * (the publish action is offered, and the database still refuses).
+   */
+  publishProblems: CollectionPublishProblem[] | null;
   permissions: CollectionPermissions;
 }) {
   const isManaged = collection.participation_mode === "managed";
@@ -232,7 +250,11 @@ export function CollectionDetailClient({
 
   // The views inside Contributors, in the order a person reaches for them.
   const remindable = Boolean(overview) && isManaged && collection.audience_mode !== "public" && !isRecurring && collection.status !== "draft";
+  // A recurring plan, period by period: who paid which period, who is behind,
+  // and reminding them (20261202100000). Needs transaction.view (overview).
+  const periodsView = Boolean(overview) && isRecurring && collection.status !== "draft";
   const peopleViews = [
+    ...(periodsView ? [{ key: "periods", label: "Periods" }] : []),
     // Who has paid, who has not, and reminding them — a managed member list only.
     ...(remindable ? [{ key: "status", label: "Who has paid" }] : []),
     // Every successful payment, for every type of collection.
@@ -293,6 +315,13 @@ export function CollectionDetailClient({
   const [announceOpen, setAnnounceOpen] = useState(false);
 
   const status = collection.status as CollectionStatus;
+  // A refusal from the server replaces what the page was rendered with: the
+  // draft may have changed in another tab since.
+  const [refusedProblems, setRefusedProblems] = useState<CollectionPublishProblem[] | null>(null);
+  const problems = status === "draft" ? (refusedProblems ?? publishProblems ?? []) : [];
+  const draftIncomplete = problems.length > 0;
+  const continueHref = (section?: string) =>
+    `/c/${slug}/collections/${collection.slug}/continue${section ? `?section=${encodeURIComponent(section)}` : ""}`;
   const publicUrl = typeof window === "undefined" ? "" : `${window.location.origin}${collectionPath(communitySlug, collection.slug)}`;
   const isPublishDialog = pendingTarget === "active" && status === "draft";
 
@@ -355,6 +384,7 @@ export function CollectionDetailClient({
             target,
           });
       if (result.error) setError(result.error);
+      if ("problems" in result && result.problems && result.problems.length > 0) setRefusedProblems(result.problems);
       closePendingDialog();
     });
   }
@@ -378,7 +408,7 @@ export function CollectionDetailClient({
               <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>
             </div>
             {collection.description && (
-              <p className="line-clamp-2 max-w-2xl text-sm text-[var(--color-text-muted)]">{collection.description}</p>
+              <p className="line-clamp-2 max-w-2xl text-[15px] leading-6 text-[var(--color-text-muted)]">{richTextSummary(collection.description)}</p>
             )}
             <ul className="mt-1 flex flex-wrap gap-1.5" aria-label="About this collection">
               {[
@@ -402,7 +432,7 @@ export function CollectionDetailClient({
               <ShareCollectionButton
                 url={publicUrl}
                 name={collection.name}
-                description={collection.description}
+                description={collection.description ? richTextSummary(collection.description) : collection.description}
                 disabledReason={
                   status === "draft"
                     ? "This collection is still a draft, so its link does not work yet. Publish it and the link starts working straight away."
@@ -410,7 +440,13 @@ export function CollectionDetailClient({
                 }
               />
             )}
+            {status === "draft" && draftIncomplete && permissions.canEdit && (
+              <Link href={continueHref(problems[0]?.section)} className={buttonClasses({ variant: "primary" })}>
+                Continue editing
+              </Link>
+            )}
             {permissions.canPublish &&
+              !(status === "draft" && draftIncomplete) &&
               actionsFor(status).map((action) => (
                 <Button
                   key={action.target}
@@ -478,6 +514,8 @@ export function CollectionDetailClient({
             recurrence={recurrence}
             cycles={cycles}
             canEdit={permissions.canEdit}
+            canChangeAmount={permissions.canChangeAmount === true}
+            galleryUrls={galleryUrls}
           />
         </div>
       ) : (
@@ -588,6 +626,25 @@ export function CollectionDetailClient({
             </Card>
           )}
 
+          {status === "draft" && draftIncomplete && (
+            <Banner tone="warning">
+              <span className="font-semibold">Not ready to publish yet.</span> Finish{" "}
+              {problems.length === 1 ? "this" : "these"} first — everything you have already entered is kept.
+              <ul className="mt-2 flex list-disc flex-col gap-1 pl-5">
+                {problems.map((problem) => (
+                  <li key={problem.code}>
+                    {permissions.canEdit ? (
+                      <Link href={continueHref(problem.section)} className="font-medium underline">
+                        {problem.message}
+                      </Link>
+                    ) : (
+                      problem.message
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Banner>
+          )}
           {status === "draft" && (
             <Banner tone="info">
               This is a draft. Its link does not work and nobody outside your officers can see it.{" "}
@@ -609,12 +666,12 @@ export function CollectionDetailClient({
             </summary>
             <div className="mt-3 flex flex-col gap-4">
               {collection.cover_image_url && (
-                // An uploaded flyer on the storage host, not a bundled asset.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                // The whole flyer, never cropped.
+                <FramedImage
                   src={collection.cover_image_url}
                   alt=""
-                  className="max-h-64 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] object-cover"
+                  className="h-64 w-full border border-[var(--color-border)]"
+                  rounded="rounded-[var(--radius-md)]"
                 />
               )}
 
@@ -635,13 +692,28 @@ export function CollectionDetailClient({
                     {recurrence && (
                       <Row
                         label="Repeats"
-                        value={`${recurrence.frequency}${recurrence.interval_count > 1 ? ` (every ${recurrence.interval_count})` : ""}`}
+                        value={(() => {
+                          const plan = {
+                            frequency: recurrence.frequency,
+                            intervalCount: recurrence.interval_count,
+                            startsOn: recurrence.starts_on,
+                            dueAfterDays: recurrence.due_after_days,
+                            graceDays: recurrence.grace_days ?? 0,
+                            endsOn: recurrence.ends_on,
+                            periodCount: recurrence.period_count,
+                          };
+                          return `${describeFrequency(plan)}, due ${describeDueDate(plan)}. ${describePlanEnd(plan)}.`;
+                        })()}
                       />
                     )}
                     {recurrence && (
                       <Row
                         label="Periods opened"
-                        value={cycles.length === 0 ? "None yet" : cycles.map((cycle) => cycle.cycle_key).join(", ")}
+                        value={
+                          cycles.length === 0
+                            ? "None yet — the first opens on its start date"
+                            : `${cycles.length} · latest ${formatPeriodDate(cycles[0]!.period_start)}`
+                        }
                       />
                     )}
                     <Row label="Visibility" value={collection.visibility === "public" ? "Listed publicly" : "Link only"} />
@@ -687,7 +759,7 @@ export function CollectionDetailClient({
                 <Card>
                   <CardBody className="flex flex-col gap-1">
                     <p className="text-sm font-medium text-[var(--color-text)]">What this is for</p>
-                    <p className="whitespace-pre-line text-sm text-[var(--color-text-muted)]">{collection.description}</p>
+                    <RichText source={collection.description} className="text-sm text-[var(--color-text-muted)]" />
                   </CardBody>
                 </Card>
               )}
@@ -769,6 +841,15 @@ export function CollectionDetailClient({
           )}
 
           {peopleView === "status" && remindable && <RemindersPanel slug={slug} collectionSlug={collection.slug} />}
+
+          {peopleView === "periods" && periodsView && (
+            <RecurringPeriodsPanel
+              slug={slug}
+              collectionSlug={collection.slug}
+              canRemind={permissions.canRemind === true}
+              collectionActive={collection.status === "active"}
+            />
+          )}
 
           {peopleView === "payments" && overview && (
             <ContributorsPanel

@@ -362,8 +362,11 @@ select is(
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"91000000-0000-4000-8000-000000000001","role":"authenticated"}';
 
+-- 20261202100000: opening a period asks the audience for it in the same act,
+-- so the sync that follows finds nobody left to add.
 select is(
-  app.sync_collection_obligations((select id from tmp_charge), null, null, (select cycle_key from tmp_cycle)),
+  (select count(*)::integer from public.obligations
+    where collection_id = (select id from tmp_charge) and cycle_key = (select cycle_key from tmp_cycle)),
   2,
   'obligations are created for the named period'
 );
@@ -384,7 +387,8 @@ select is(
 );
 
 select is(
-  app.sync_collection_obligations((select id from tmp_charge), null, null, (select cycle_key from tmp_cycle2)),
+  (select count(*)::integer from public.obligations
+    where collection_id = (select id from tmp_charge) and cycle_key = (select cycle_key from tmp_cycle2)),
   2,
   'November is owed separately from October — one obligation per member per period'
 );

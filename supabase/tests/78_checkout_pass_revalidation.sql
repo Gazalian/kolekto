@@ -176,7 +176,8 @@ select is(
   (select p.pronargs::int || '/' || p.pronargdefaults::int || '/' || format_type(p.proargtypes[22], null)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'app' and p.proname = 'create_payment_attempt'),
-  '23/1/text', 'it takes 23 arguments, the last (p_access_token text) defaulting to null'
+  -- 20261202100000 added a 24th, p_cycle_key text default null (recurring only).
+  '24/2/text', 'it takes 24 arguments; p_access_token (23rd, text) and p_cycle_key default to null'
 );
 
 select ok(

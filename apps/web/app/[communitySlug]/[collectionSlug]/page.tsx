@@ -1,12 +1,17 @@
 import {
   getPublicCollection,
+  getPublicCollectionActivity,
   getPublicCollectionFields,
+  getPublicCollectionImages,
   getPublicCollectionItems,
+  getPublicCollectionProgress,
+  getPublicCollectionStock,
   getPublicCollectionTiers,
 } from "@kolekto/db";
 import { notFound } from "next/navigation";
 import { isPaymentEnabled } from "../../../lib/payments/provider-factory.ts";
 import { CollectionView } from "./CollectionView.tsx";
+import { richTextSummary } from "../../../lib/rich-text.tsx";
 
 /**
  * The published collection page — the one screen in Kolekto a contributor ever
@@ -18,10 +23,11 @@ import { CollectionView } from "./CollectionView.tsx";
  * at all, by design. A draft, an unknown slug and a members-only collection are
  * all a 404, which is what keeps a link from confirming what exists.
  *
- * What it deliberately does not show: any figure about money received. Progress
- * bars, contributor counts and amounts raised are configured in
- * `display_options` and stay unrendered until contributions exist (ADR 0006) —
- * an empty progress bar is a claim, and this page makes none.
+ * Money received is shown on a FUNDRAISER only (20261201100000): amount
+ * raised, donation count and progress come from applied contributions — the
+ * rule the target-reached check uses — and each honours the host's
+ * `display_options`. Recent donations are listed only when the host turned
+ * them on, and name a donor only when the donor chose to be named.
  */
 
 export async function generateMetadata({
@@ -34,7 +40,8 @@ export async function generateMetadata({
   if (!collection) return { title: "Not found" };
   return {
     title: `${collection.collection_name} · ${collection.community_name}`,
-    description: collection.description ?? undefined,
+    // Stored as Markdown; a link preview or search snippet wants plain words.
+    description: collection.description ? richTextSummary(collection.description, 200) : undefined,
   };
 }
 
@@ -48,11 +55,23 @@ export default async function PublicCollectionPage({
   const collection = await getPublicCollection(communitySlug, collectionSlug);
   if (!collection) notFound();
 
-  const [tiers, items, fields] = await Promise.all([
+  const isFundraiser = collection.category === "fundraiser";
+  const sellsUnits = collection.amount_model === "tiers" || collection.amount_model === "items";
+  const [tiers, items, fields, stock, gallery, progress] = await Promise.all([
     collection.amount_model === "tiers" ? getPublicCollectionTiers(collection.collection_id) : Promise.resolve([]),
     collection.amount_model === "items" ? getPublicCollectionItems(collection.collection_id) : Promise.resolve([]),
     getPublicCollectionFields(collection.collection_id),
+    sellsUnits ? getPublicCollectionStock(collection.collection_id) : Promise.resolve([]),
+    isFundraiser ? getPublicCollectionImages(collection.collection_id) : Promise.resolve([]),
+    isFundraiser ? getPublicCollectionProgress(collection.collection_id) : Promise.resolve(null),
   ]);
+  const activity =
+    progress?.show_activity === true ? await getPublicCollectionActivity(collection.collection_id, 10) : null;
+  // What is left right now; a row is absent for an unlimited tier or item.
+  const left = (id: string, configured: number | null): number | null => {
+    const row = stock.find((entry) => entry.tier_id === id || entry.item_id === id);
+    return row ? row.remaining : configured;
+  };
 
   return (
     <CollectionView
@@ -61,6 +80,27 @@ export default async function PublicCollectionPage({
       collectionSlug={collectionSlug}
       collection={collection}
       paymentEnabled={isPaymentEnabled()}
+      gallery={gallery}
+      allowAnonymous={progress?.allow_anonymous ?? false}
+      progress={
+        progress
+          ? {
+              raisedKobo: progress.raised_kobo,
+              contributionCount: progress.contribution_count,
+              targetKobo: progress.target_kobo,
+              showProgressBar: progress.show_progress_bar,
+            }
+          : null
+      }
+      activity={
+        activity
+          ? activity.map((row) => ({
+              displayName: row.display_name,
+              amountKobo: row.amount_kobo,
+              capturedAt: new Date(row.captured_at).toISOString(),
+            }))
+          : null
+      }
       tiers={tiers.map((tier) => ({
         id: tier.tier_id,
         name: tier.name,
@@ -68,6 +108,7 @@ export default async function PublicCollectionPage({
         price_kobo: tier.price_kobo,
         quantity_limit: tier.quantity_limit,
         per_order_limit: tier.per_order_limit,
+        remaining: left(tier.tier_id, tier.quantity_limit),
       }))}
       items={items.map((item) => ({
         id: item.item_id,
@@ -77,6 +118,7 @@ export default async function PublicCollectionPage({
         quantity_available: item.quantity_available,
         max_per_order: item.max_per_order,
         image_url: item.image_url,
+        remaining: left(item.item_id, item.quantity_available),
       }))}
       fields={fields.map((field) => ({
         key: field.key,

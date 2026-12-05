@@ -15,6 +15,7 @@ import { createClient } from "../../../../../../lib/supabase/server.ts";
 import { NewCollectionForm, type ExistingDraft } from "../../new/NewCollectionForm.tsx";
 import { emptyCodes } from "../../new/codeDefaults.ts";
 import { flowKeyFor } from "../../new/flows.ts";
+import { dateInputFromTimestamp } from "../../collection-dates.ts";
 
 export const metadata = { title: "Continue draft" };
 
@@ -48,10 +49,16 @@ export const metadata = { title: "Continue draft" };
  */
 export default async function ContinueDraftPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string; collectionSlug: string }>;
+  searchParams: Promise<{ section?: string | string[] }>;
 }) {
   const { slug, collectionSlug } = await params;
+  // "Continue editing" from the draft page names the section a publish
+  // problem points at; the form opens on the step that asks for it.
+  const rawSection = (await searchParams).section;
+  const focusSection = typeof rawSection === "string" && /^[a-z]{1,20}$/.test(rawSection) ? rawSection : undefined;
   const supabase = await createClient();
 
   const { data: community } = await supabase.from("communities").select("*").eq("slug", slug).maybeSingle();
@@ -85,6 +92,7 @@ export default async function ContinueDraftPage({
     { count: memberCount },
     { data: codeSettings },
     { count: referencesIssued },
+    { data: galleryRows },
   ] = await Promise.all([
     supabase.from("collection_tiers").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_items").select("*").eq("collection_id", collection.id).order("sort_order"),
@@ -100,7 +108,9 @@ export default async function ContinueDraftPage({
       .from("contributor_references")
       .select("id", { count: "exact", head: true })
       .eq("collection_id", collection.id),
+    supabase.from("collection_images").select("url").eq("collection_id", collection.id).order("sort_order"),
   ]);
+  const galleryUrls = ((galleryRows ?? []) as { url: string }[]).map((row) => row.url);
 
   const settings = codeSettings as CollectionCodeSettings | null;
   const flowKey = flowKeyFor(collection);
@@ -112,8 +122,9 @@ export default async function ContinueDraftPage({
     step: collection.draft_step,
     name: collection.name,
     description: collection.description ?? "",
-    startsAt: toLocalInput(collection.starts_at),
-    deadlineAt: toLocalInput(collection.deadline_at),
+    // Opening and closing are Lagos calendar dates (D-29); the wizard asks for a date only.
+    startsAt: dateInputFromTimestamp(collection.starts_at),
+    deadlineAt: dateInputFromTimestamp(collection.deadline_at),
     amountModel: collection.amount_model as ExistingDraft["amountModel"],
     participationMode: collection.participation_mode as "open" | "managed",
     fixedAmount: toNairaInput(collection.fixed_amount_kobo),
@@ -122,6 +133,13 @@ export default async function ContinueDraftPage({
     targetAmount: toNairaInput(collection.target_amount_kobo),
     visibility: collection.visibility === "public" ? "public" : "unlisted",
     coverImageUrl: collection.cover_image_url,
+    // Before a gallery is saved, a fundraiser's cover is its one picture.
+    galleryUrls: galleryUrls.length > 0 ? galleryUrls : collection.cover_image_url ? [collection.cover_image_url] : [],
+    allowAnonymous: collection.allow_anonymous,
+    showActivity: (collection.display_options as Record<string, unknown> | null)?.show_recent_contributors === true,
+    // Carried through so saving a step never resets what Settings set.
+    allowNonMembers: collection.allow_non_members,
+    thankYouMessage: collection.thank_you_message ?? "",
     suggestedAmounts: (collection.suggested_amounts_kobo ?? []).map((amount) => toNairaInput(amount)),
     story: {
       what: collection.story_what ?? "",
@@ -158,8 +176,27 @@ export default async function ContinueDraftPage({
           intervalCount: String((recurrence as CollectionRecurrence).interval_count),
           startsOn: (recurrence as CollectionRecurrence).starts_on ?? "",
           dueAfterDays: String((recurrence as CollectionRecurrence).due_after_days),
+          graceDays: String((recurrence as CollectionRecurrence).grace_days ?? 0),
+          endMode: (recurrence as CollectionRecurrence).period_count
+            ? "count"
+            : (recurrence as CollectionRecurrence).ends_on
+              ? "date"
+              : "none",
+          endsOn: (recurrence as CollectionRecurrence).ends_on ?? "",
+          periodCount: (recurrence as CollectionRecurrence).period_count
+            ? String((recurrence as CollectionRecurrence).period_count)
+            : "",
         }
-      : { frequency: "monthly", intervalCount: "1", startsOn: "", dueAfterDays: "0" },
+      : {
+          frequency: "monthly",
+          intervalCount: "1",
+          startsOn: "",
+          dueAfterDays: "0",
+          graceDays: "0",
+          endMode: "none",
+          endsOn: "",
+          periodCount: "",
+        },
     questions: ((fields ?? []) as CollectionField[]).map((field) => ({
       // The question's own key, which is how the server matches it to the
       // existing row rather than creating a second one.
@@ -193,6 +230,7 @@ export default async function ContinueDraftPage({
       groups={(groups ?? []) as MemberGroup[]}
       canConfigureCodes={hasPermission(access, "collection.configure_codes")}
       existing={existing}
+      focusSection={focusSection}
     />
   );
 }

@@ -7,6 +7,7 @@ import {
   createCollectionSchema,
   exemptObligationSchema,
   nairaAmountSchema,
+  recurringPlanTermsSchema,
   setCollectionEventSchema,
   setCollectionFieldsSchema,
   setCollectionStorySchema,
@@ -104,6 +105,22 @@ describe("createCollectionSchema", () => {
       fixedCollection({ startsAt: "2026-12-01T09:00", deadlineAt: "2026-11-01T09:00" }),
     );
     assert.equal(result.success, false);
+  });
+
+  it("accepts date-only opening and closing dates, including a one-day window (D-29)", () => {
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-01", deadlineAt: "2026-12-05" })).success, true);
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-01", deadlineAt: "2026-12-01" })).success, true);
+  });
+
+  it("refuses a closing date before the opening date", () => {
+    const result = createCollectionSchema.safeParse(fixedCollection({ startsAt: "2026-12-05", deadlineAt: "2026-12-01" }));
+    assert.equal(result.success, false);
+    assert.match(result.error!.issues[0]!.message, /on or after the opening date/);
+  });
+
+  it("refuses a date that does not exist", () => {
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ deadlineAt: "2026-02-30" })).success, false);
+    assert.equal(createCollectionSchema.safeParse(fixedCollection({ deadlineAt: "not a date" })).success, false);
   });
 
   it("defaults the fields an organiser should not have to think about", () => {
@@ -389,5 +406,38 @@ describe("member announcements", () => {
       }).success,
       true,
     );
+  });
+});
+
+describe("recurringPlanTermsSchema (20261202100000)", () => {
+  const base = {
+    collectionId: "7d0f5c1e-1b2a-4c3d-8e9f-0a1b2c3d4e5f",
+    dueAfterDays: 4,
+    graceDays: 3,
+    endsOn: null,
+    periodCount: null,
+  };
+
+  it("accepts a plan that runs until stopped", () => {
+    assert.equal(recurringPlanTermsSchema.safeParse(base).success, true);
+  });
+
+  it("accepts an end date or a number of payments", () => {
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, endsOn: "2027-12-31" }).success, true);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, periodCount: 12 }).success, true);
+  });
+
+  it("refuses both ends at once", () => {
+    const parsed = recurringPlanTermsSchema.safeParse({ ...base, endsOn: "2027-12-31", periodCount: 12 });
+    assert.equal(parsed.success, false);
+  });
+
+  it("refuses out-of-range grace, due days and counts", () => {
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, graceDays: 61 }).success, false);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, graceDays: -1 }).success, false);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, dueAfterDays: -1 }).success, false);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, periodCount: 0 }).success, false);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, periodCount: 521 }).success, false);
+    assert.equal(recurringPlanTermsSchema.safeParse({ ...base, endsOn: "31/12/2027" }).success, false);
   });
 });

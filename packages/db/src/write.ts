@@ -561,6 +561,32 @@ export async function publishCollection(
 }
 
 /**
+ * One thing a draft still needs before it can be published
+ * (app.collection_publish_problems, 20261130100000). `section` names the
+ * creation-flow section to revisit, in the wizard's own vocabulary.
+ */
+export interface CollectionPublishProblem {
+  code: string;
+  section: "basics" | "event" | "amount" | "tiers" | "items" | "schedule" | "audience" | "timing";
+  message: string;
+}
+
+/**
+ * What a collection still lacks before it can be published, in creation-flow
+ * order. Empty means publishable. The same list both publish functions refuse
+ * with, so what the page offers and what the database allows cannot disagree.
+ */
+export async function getCollectionPublishProblems(
+  caller: CallerContext,
+  collectionId: string,
+): Promise<CollectionPublishProblem[]> {
+  const rows = await call(caller, (tx) =>
+    tx<CollectionPublishProblem[]>`select code, section, message from app.collection_publish_problems(${collectionId})`,
+  );
+  return [...rows];
+}
+
+/**
  * Preview counts for the host publish dialog (M13.3). `eligible` is the full
  * audience with a linked account; `unpaid` is the subset with an outstanding
  * obligation on this collection. Permission-checked by the DB function.
@@ -1035,14 +1061,27 @@ export interface CollectionCycle {
 /**
  * Opens the next period of a recurring collection.
  *
- * Manual on purpose (§38): the obligations a new month brings are money people
- * owe, and nothing in this phase creates that while no one is looking.
+ * Periods also open by themselves on their start date (20261202100000); this
+ * opens the next one now, ahead of its date, and asks the audience for it.
  */
 export async function openCollectionCycle(caller: CallerContext, collectionId: string): Promise<CollectionCycle> {
   const [row] = await call(caller, (tx) =>
     tx<CollectionCycle[]>`select * from app.open_collection_cycle(${collectionId})`,
   );
   return row!;
+}
+
+/**
+ * Opens every period of a recurring collection whose start date has arrived
+ * (app.open_due_collection_periods, 20261203100200) — what the worker's job
+ * does, for this one collection, now. Never opens a period ahead of its date.
+ * Returns how many opened; 0 for anything that is not an active recurring plan.
+ */
+export async function openDueCollectionPeriods(caller: CallerContext, collectionId: string): Promise<number> {
+  const [row] = await call(caller, (tx) =>
+    tx<{ opened: number }[]>`select app.open_due_collection_periods(${collectionId}) as opened`,
+  );
+  return row!.opened;
 }
 
 /**
@@ -1060,6 +1099,24 @@ export async function setCollectionCover(
   await call(caller, (tx) =>
     tx`select app.set_collection_cover(${input.collectionId}, ${input.coverImageUrl ?? null})`,
   );
+}
+
+/** Full replace of a fundraiser's gallery, in order; the first image becomes the cover (20261201100000). */
+export async function setCollectionGallery(
+  caller: CallerContext,
+  input: { collectionId: string; urls: readonly string[] },
+): Promise<void> {
+  await call(caller, (tx) =>
+    tx`select app.set_collection_gallery(${input.collectionId}, ${input.urls as string[]}::text[])`,
+  );
+}
+
+/** Whether a fundraiser's public page lists recent donations (display_options.show_recent_contributors). */
+export async function setCollectionActivityVisibility(
+  caller: CallerContext,
+  input: { collectionId: string; show: boolean },
+): Promise<void> {
+  await call(caller, (tx) => tx`select app.set_collection_activity_visibility(${input.collectionId}, ${input.show})`);
 }
 
 export interface CollectionFieldPayload {

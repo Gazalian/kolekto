@@ -307,7 +307,10 @@ describe("the M13.3 communication policy against the real database", () => {
         out["Later"] = await claimReserve(d.Later);
         evidence["send_time"] = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, `${v.reservation}:${v.code ?? "-"}`]));
 
-        assert.equal(out["Stays"]!.reservation, "provider_daily_limited", "eligible: passes the recheck, then waits on the zero bulk cap — never sent");
+        // Bulk caps were zero until 20261204100200 (session 79, reviewed) opened them at 500/day, 1/s,
+        // so an eligible announcement is now granted. The grant is inside this rolled-back
+        // transaction and nothing calls the provider; the "nothing was sent" check below still holds.
+        assert.equal(out["Stays"]!.reservation, "granted", "eligible: passes the recheck and is granted under the bulk caps");
         assert.deepEqual([out["Leaves"]!.reservation, out["Leaves"]!.code, out["Leaves"]!.hasAddress], ["ineligible", "opted_out", false], "an opt-out after queueing blocks the send and erases the address");
         assert.deepEqual([out["Moves"]!.reservation, out["Moves"]!.code], ["ineligible", "recipient_changed"], "a corrected address after queueing is not used");
         assert.deepEqual([out["EssentialAnnouncement"]!.reservation, out["EssentialAnnouncement"]!.code], ["ineligible", "opted_out"], "an all-channel community opt-out blocks the announcement");

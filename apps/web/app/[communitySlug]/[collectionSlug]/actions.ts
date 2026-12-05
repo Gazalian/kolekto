@@ -2,15 +2,23 @@
 
 import {
   getCollectionMemberContext,
+  getMemberPayablePeriods,
   getPublicCollection,
   getPublicCollectionFields,
   getPublicCollectionItems,
+  getPublicCollectionProgress,
+  getPublicCollectionStock,
   getPublicCollectionTiers,
+  setContributionDisplayChoice,
+  DatabaseError,
   type CollectionMemberContext,
+  type MemberPayablePeriod,
+  type PublicCollection,
 } from "@kolekto/db";
 import {
   ContributionError,
   formatNaira,
+  formatPeriodDate,
   fromNaira,
   kobo,
   resolveContributionAmount,
@@ -32,7 +40,8 @@ import {
   type MembershipPassSummary,
 } from "../../../lib/membership-pass-helpers.ts";
 import { clearMembershipPass, readMembershipPass } from "../../../lib/membership-pass.ts";
-import { startCheckout } from "@kolekto/payments";
+import { reconcileBlockingAttempts, startCheckout } from "@kolekto/payments";
+import { PAYMENT_UNDER_REVIEW_MESSAGE, paymentInProgressMessage } from "../../../lib/payments/in-progress-message.ts";
 import { contributorCheckoutUrl, getPaymentContext } from "../../../lib/payments/provider-factory.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,6 +71,9 @@ const CHECKOUT_ERROR_MESSAGES: Record<string, string> = {
   MEMBER_PROOF_EXPIRED: IDENTIFICATION_EXPIRED,
   MEMBER_PROOF_MISMATCH: IDENTIFICATION_EXPIRED,
   NOTHING_OWED: "There is nothing for you to pay on this collection.",
+  // 20261202100000: the chosen period is paid, exempt, not yours, or not open.
+  PERIOD_NOT_OWED: "There is nothing to pay for that period. Choose another period, or refresh the page.",
+  NOT_RECURRING: "This collection is not paid by period. Refresh the page and try again.",
   ALREADY_PAID: "You have already paid this in full.",
   OBLIGATION_EXEMPT: "You have been exempted from this collection. There is nothing to pay.",
   INSTALLMENTS_NOT_SUPPORTED: "Part payments are not available yet.",
@@ -79,6 +91,9 @@ const CHECKOUT_ERROR_MESSAGES: Record<string, string> = {
   CONTACT_REQUIRED: "Enter your name, email address and phone number.",
   PAYMENT_IN_PROGRESS: "A payment for this is already in progress. Finish it, or wait a little while and try again.",
   CHECKOUT_KEY_REUSED: "Your order changed since you last pressed Pay. Press Pay again to continue.",
+  QUANTITY_INVALID: "Choose a whole number of each, between 1 and 1,000.",
+  DUPLICATE_LINE: "Something in your order appears twice. Refresh the page and try again.",
+  ANONYMITY_NOT_ALLOWED: "This campaign does not accept anonymous donations. Untick \"Donate anonymously\" to continue.",
 };
 
 /**
@@ -170,7 +185,50 @@ export interface MemberContextResult {
     dueAt: string | null;
     /** "BIO26-0042" — this person's reference for this collection, when it issues them (M7.6 part N). */
     reference: string | null;
+    /**
+     * A recurring plan: this member's opened periods, oldest first, with where
+     * each stands (20261202100000). The member picks which one to pay; each
+     * payment settles exactly that period. Null on a one-time collection.
+     */
+    periods?: MemberPeriodOption[] | null;
   };
+}
+
+export interface MemberPeriodOption {
+  cycleKey: string;
+  label: string;
+  dueOn: string;
+  amount: string;
+  /** paid | processing | review | due | overdue | not_yet_due | exempt | waived */
+  state: string;
+  /** Whether a payment can be started for it now. */
+  payable: boolean;
+}
+
+/** States a member can start paying: owed and nothing in flight. */
+const PAYABLE_PERIOD_STATES = new Set(["due", "overdue", "not_yet_due"]);
+
+function owedFor(period: MemberPayablePeriod): bigint {
+  return BigInt(period.expected_amount_kobo) - BigInt(period.waived_amount_kobo);
+}
+
+function describePeriod(period: MemberPayablePeriod): MemberPeriodOption {
+  const owed = owedFor(period);
+  return {
+    cycleKey: period.cycle_key,
+    label: period.label,
+    dueOn: formatPeriodDate(period.due_on),
+    amount: formatNaira(kobo(owed > 0n ? owed : 0n), { decimals: false }),
+    state: period.state,
+    payable: PAYABLE_PERIOD_STATES.has(period.state) && owed > 0n,
+  };
+}
+
+/** The member's periods on a recurring plan; null elsewhere. Read through the same anonymous gate as their context. */
+async function periodsFor(collection: PublicCollection, memberId: string): Promise<MemberPeriodOption[] | null> {
+  if (collection.schedule !== "recurring") return null;
+  const periods = await getMemberPayablePeriods(collection.collection_id, memberId);
+  return periods.map(describePeriod);
 }
 
 /** Resolves the collection the same way the page does, so a slug pair is never trusted as an id. */
@@ -268,7 +326,7 @@ export async function confirmMembershipPassAction(
     return { error: "That record can no longer contribute to this collection." };
   }
 
-  return { member: describeMember(context) };
+  return { member: { ...describeMember(context), periods: await periodsFor(collection, memberId) } };
 }
 
 /**
@@ -303,7 +361,7 @@ export async function confirmMemberAction(
     return { error: "That record can no longer contribute to this collection." };
   }
 
-  return { member: describeMember(context) };
+  return { member: { ...describeMember(context), periods: await periodsFor(collection, memberId) } };
 }
 
 export async function forgetMemberAction(): Promise<void> {
@@ -311,7 +369,7 @@ export async function forgetMemberAction(): Promise<void> {
   await clearMembershipPass();
 }
 
-function describeMember(context: CollectionMemberContext): NonNullable<MemberContextResult["member"]> {
+function describeMember(context: CollectionMemberContext): Omit<NonNullable<MemberContextResult["member"]>, "periods"> {
   return {
     fullName: context.full_name,
     memberCode: context.member_code,
@@ -362,6 +420,14 @@ export async function submitContributionAction(
     answers: Record<string, string>;
     /** Generated once per checkout by the form (crypto.randomUUID). A double-click resends it and gets the same attempt back (D-25). */
     checkoutKey: string;
+    /** Fundraisers only: hide the giver's name in the public donation list. Refused where the host does not allow it. */
+    anonymous?: boolean;
+    /**
+     * A recurring plan: the period this payment is for (20261202100000). Checked
+     * here against the member's own periods and again by the database, which
+     * ties the payment to that period's obligation and nothing else.
+     */
+    cycleKey?: string;
   },
 ): Promise<ContributionResult> {
   if (typeof input.checkoutKey !== "string" || !UUID.test(input.checkoutKey)) {
@@ -375,7 +441,9 @@ export async function submitContributionAction(
       error:
         collection.status === "paused"
           ? "This collection is paused and is not accepting contributions right now."
-          : "This collection is closed and is no longer accepting contributions.",
+          : collection.status === "scheduled"
+            ? "This collection is not open for contributions yet."
+            : "This collection is closed and is no longer accepting contributions.",
     };
   }
 
@@ -408,6 +476,18 @@ export async function submitContributionAction(
     }
   }
 
+  // A recurring plan: the member chose a period. The amount is that period's
+  // own obligation (what it was opened with, less any waiver), read from the
+  // database — never the page's figure, and never the newest period's.
+  let chosenPeriod: MemberPayablePeriod | null = null;
+  if (collection.schedule === "recurring" && memberId && typeof input.cycleKey === "string" && input.cycleKey !== "") {
+    const periods = await getMemberPayablePeriods(collection.collection_id, memberId);
+    chosenPeriod = periods.find((p) => p.cycle_key === input.cycleKey) ?? null;
+    if (!chosenPeriod || !describePeriod(chosenPeriod).payable) {
+      return { error: CHECKOUT_ERROR_MESSAGES.PERIOD_NOT_OWED! };
+    }
+  }
+
   const contact = contributorContactSchema.safeParse({
     fullName: input.fullName,
     email: input.email,
@@ -427,13 +507,35 @@ export async function submitContributionAction(
   ).safeParse(input.answers);
   if (!answers.success) return { error: answers.error.issues[0]?.message ?? "Check your answers and try again" };
 
+  // A fundraiser's giver may ask not to be named publicly — only where the
+  // host allows it. Checked here for a clear message; the database refuses it
+  // again (ANONYMITY_NOT_ALLOWED) when the choice is recorded.
+  const isFundraiser = collection.category === "fundraiser";
+  const wantsAnonymous = isFundraiser && input.anonymous === true;
+  if (wantsAnonymous) {
+    const progress = await getPublicCollectionProgress(collection.collection_id);
+    if (!progress?.allow_anonymous) return { error: CHECKOUT_ERROR_MESSAGES.ANONYMITY_NOT_ALLOWED! };
+  }
+
+  // What is left right now, by the rule checkout itself applies. Used so the
+  // resolver refuses an order the stock can no longer cover with a clear
+  // message; the database re-checks under a row lock either way.
+  const stock =
+    collection.amount_model === "tiers" || collection.amount_model === "items"
+      ? await getPublicCollectionStock(collection.collection_id)
+      : [];
+  const remainingFor = (id: string, configured: number | null): number | null => {
+    const row = stock.find((entry) => entry.tier_id === id || entry.item_id === id);
+    return row ? row.remaining : configured;
+  };
+
   const tiers: ContributionTier[] =
     collection.amount_model === "tiers"
       ? (await getPublicCollectionTiers(collection.collection_id)).map((tier) => ({
           id: tier.tier_id,
           name: tier.name,
           priceKobo: kobo(tier.price_kobo),
-          quantityLimit: tier.quantity_limit,
+          quantityLimit: remainingFor(tier.tier_id, tier.quantity_limit),
           perOrderLimit: tier.per_order_limit,
         }))
       : [];
@@ -446,7 +548,7 @@ export async function submitContributionAction(
           id: item.item_id,
           name: item.name,
           priceKobo: kobo(item.price_kobo),
-          quantityAvailable: item.quantity_available,
+          quantityAvailable: remainingFor(item.item_id, item.quantity_available),
           maxPerOrder: item.max_per_order,
         }))
       : [];
@@ -463,7 +565,18 @@ export async function submitContributionAction(
         items,
         // Their own row, when they have one: an officer may have waived part of
         // what THIS member owes, and the headline amount would ignore that.
-        ...(memberContext ? { obligation: toContributionObligation(memberContext) } : {}),
+        ...(chosenPeriod
+          ? {
+              obligation: {
+                id: chosenPeriod.obligation_id,
+                expectedAmountKobo: kobo(chosenPeriod.expected_amount_kobo),
+                waivedAmountKobo: kobo(chosenPeriod.waived_amount_kobo),
+                status: "unpaid",
+              },
+            }
+          : memberContext
+            ? { obligation: toContributionObligation(memberContext) }
+            : {}),
       },
       {
         ...(input.tierId ? { tierId: input.tierId } : {}),
@@ -517,7 +630,7 @@ export async function submitContributionAction(
   const payments = getPaymentContext();
   if (!payments) return { error: "Payments are not available right now. Please try again later." };
 
-  const checkoutResult = await startCheckout(payments, {
+  const runCheckout = () => startCheckout(payments, {
     environment: payments.environment,
     appOrigin: payments.appOrigin,
     collectionId: collection.collection_id,
@@ -535,7 +648,51 @@ export async function submitContributionAction(
     answers: answers.data,
     attendeeNames: attendees ?? [],
     checkoutIdempotencyKey: input.checkoutKey,
+    cycleKey: chosenPeriod?.cycle_key ?? null,
   });
+
+  let checkoutResult = await runCheckout();
+
+  // 20261204100000: an older checkout still holds this member's obligation —
+  // usually a Paystack page they closed, which Paystack never reports. Ask
+  // Paystack about it now (the sweep's own rule: success is captured, a
+  // confirmed failure or an abandoned checkout past its hold is closed, a
+  // timeout or a checkout still inside its hold is kept), then try once more.
+  if (checkoutResult.outcome === "db_error" && checkoutResult.code === "PAYMENT_IN_PROGRESS" && memberId) {
+    let blocking;
+    try {
+      blocking = await reconcileBlockingAttempts(payments, {
+        collectionId: collection.collection_id,
+        memberId,
+        cycleKey: chosenPeriod?.cycle_key ?? null,
+      });
+    } catch (error) {
+      // The original refusal stands; the sweep will still close the attempt.
+      console.error(JSON.stringify({ msg: "checkout_in_progress_reconcile_failed", code: error instanceof DatabaseError ? error.code : "unexpected" }));
+      return { error: paymentInProgressMessage({ heldUntil: null }) };
+    }
+    console.log(JSON.stringify({
+      msg: "checkout_in_progress_reconciled",
+      examined: blocking.examined,
+      released: blocking.released,
+      paid: blocking.paid,
+      under_review: blocking.underReview,
+      still_held: blocking.stillHeld,
+    }));
+    if (blocking.paid) {
+      // Completed: confirmed by the provider and recorded as a contribution.
+      return { error: "We have received an earlier payment of yours for this. Check your email for the receipt.", restartCheckout: true };
+    }
+    if (blocking.underReview) {
+      // Parked for review: NOT confirmed or applied, so never "received".
+      return { error: PAYMENT_UNDER_REVIEW_MESSAGE, restartCheckout: true };
+    }
+    if (blocking.released && blocking.stillHeld === 0) {
+      checkoutResult = await runCheckout();
+    } else if (blocking.stillHeld > 0) {
+      return { error: paymentInProgressMessage({ heldUntil: blocking.heldUntil, pendingUntil: blocking.pendingUntil }) };
+    }
+  }
 
   switch (checkoutResult.outcome) {
     case "db_error": {
@@ -560,7 +717,17 @@ export async function submitContributionAction(
       return { error: "That checkout has ended. Press Pay again to start a new one.", restartCheckout: true };
     case "already_paid":
       return { error: "This payment has already been received. Check your email for the receipt.", restartCheckout: true };
+    case "under_review":
+      return { error: PAYMENT_UNDER_REVIEW_MESSAGE, restartCheckout: true };
     case "provider_refused":
+      // Paystack's own answer decides (orchestrator isEmailRefusal): the
+      // contributor is told which field to fix instead of a generic retry.
+      if (checkoutResult.reason === "invalid_email") {
+        return {
+          error: "Paystack could not accept this email address. Check it for typos, or use a different email address.",
+          restartCheckout: true,
+        };
+      }
       return { error: "The payment could not be started. Please try again.", restartCheckout: true };
     case "provider_unavailable":
       // Same key on retry: it resumes this attempt rather than creating another (D-27).
@@ -568,6 +735,20 @@ export async function submitContributionAction(
     case "misconfigured":
       console.error(JSON.stringify({ msg: "checkout_misconfigured", reason: checkoutResult.reason }));
       return { error: "Payments are not available right now. Please try again later." };
+  }
+
+  // How this gift appears in the fundraiser's public donation list. Recorded
+  // before the checkout link is handed back, so it exists before any money
+  // can arrive. If it cannot be recorded, no link is given: pressing Continue
+  // again reuses the same attempt (same key) and records it then.
+  if (isFundraiser) {
+    try {
+      await setContributionDisplayChoice(payments.db, checkoutResult.reference, wantsAnonymous);
+    } catch (error) {
+      if (error instanceof DatabaseError && error.code === "ANONYMITY_NOT_ALLOWED") return { error: CHECKOUT_ERROR_MESSAGES.ANONYMITY_NOT_ALLOWED! };
+      console.error(JSON.stringify({ msg: "display_choice_not_recorded", collectionId: collection.collection_id }));
+      return { error: "Your donation could not be prepared. Press Continue again." };
+    }
   }
 
   const fees = checkoutResult.fees;
@@ -601,7 +782,7 @@ export async function submitContributionAction(
       contributorName: contact.data.fullName,
       memberName: memberContext?.full_name ?? null,
       memberCode: memberContext?.member_code ?? null,
-      cycleLabel: memberContext?.cycle_label ?? null,
+      cycleLabel: chosenPeriod?.label ?? memberContext?.cycle_label ?? null,
     },
     payment: {
       reference: checkoutResult.reference,

@@ -79,6 +79,31 @@ export const optionalDateTimeSchema = z
   .optional()
   .transform((value) => (value === "" ? undefined : value));
 
+/** A calendar date, "YYYY-MM-DD" — what a date-only input produces (D-29). */
+export const CALENDAR_DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+const isRealCalendarDate = (value: string): boolean => {
+  if (!CALENDAR_DATE_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  const at = new Date(Date.UTC(year, month - 1, day));
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+};
+
+/**
+ * A collection's opening or closing DATE (D-29: Lagos calendar days, no time
+ * of day). An older caller may still send a date-time; it is accepted and
+ * stored as given, so nothing that already works breaks.
+ */
+export const collectionDaySchema = z
+  .string()
+  .trim()
+  .refine(
+    (value) => value === "" || isRealCalendarDate(value) || (!CALENDAR_DATE_PATTERN.test(value) && !Number.isNaN(Date.parse(value))),
+    "Enter a valid date",
+  )
+  .optional()
+  .transform((value) => (value === "" ? undefined : value));
+
 export const collectionNameSchema = z
   .string()
   .trim()
@@ -103,8 +128,8 @@ const collectionConfigShape = {
   minAmount: optionalNairaAmountSchema,
   maxAmount: optionalNairaAmountSchema,
   targetAmount: optionalNairaAmountSchema,
-  startsAt: optionalDateTimeSchema,
-  deadlineAt: optionalDateTimeSchema,
+  startsAt: collectionDaySchema,
+  deadlineAt: collectionDaySchema,
   visibility: z.enum(COLLECTION_VISIBILITIES).default("unlisted"),
   allowNonMembers: z.boolean().default(false),
   allowAnonymous: z.boolean().default(false),
@@ -178,8 +203,17 @@ function checkCollectionConfig(
       message: "A collection that allows installments needs a deadline",
     });
   }
-  if (value.startsAt && value.deadlineAt && Date.parse(value.deadlineAt) <= Date.parse(value.startsAt)) {
-    ctx.addIssue({ code: "custom", path: ["deadlineAt"], message: "The deadline must be after the start date" });
+  if (value.startsAt && value.deadlineAt) {
+    const bothDays = CALENDAR_DATE_PATTERN.test(value.startsAt) && CALENDAR_DATE_PATTERN.test(value.deadlineAt);
+    // Two calendar days: the same day is a one-day window (D-29). Text order
+    // is date order for YYYY-MM-DD.
+    if (bothDays ? value.deadlineAt < value.startsAt : Date.parse(value.deadlineAt) <= Date.parse(value.startsAt)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["deadlineAt"],
+        message: bothDays ? "The closing date must be on or after the opening date" : "The deadline must be after the start date",
+      });
+    }
   }
 }
 
@@ -203,8 +237,18 @@ export const tierSchema = z.object({
   name: z.string().trim().min(1, "Every option needs a name").max(60, "Option names are at most 60 characters"),
   description: z.string().trim().max(500).optional(),
   price: nairaAmountSchema,
-  quantityLimit: z.number().int().positive().optional(),
-  perOrderLimit: z.number().int().positive().optional(),
+  quantityLimit: z
+    .number({ message: "How many exist must be a whole number" })
+    .int("How many exist must be a whole number")
+    .positive("How many exist must be at least 1")
+    .max(1_000_000, "How many exist must be 1,000,000 or less")
+    .optional(),
+  perOrderLimit: z
+    .number({ message: "The per-person limit must be a whole number" })
+    .int("The per-person limit must be a whole number")
+    .positive("The per-person limit must be at least 1")
+    .max(1000, "The per-person limit must be 1,000 or less")
+    .optional(),
   codePrefix: z
     .string()
     .trim()
@@ -481,8 +525,18 @@ export const collectionItemSchema = z.object({
   description: z.string().trim().max(500).optional(),
   price: nairaAmountSchema,
   /** How many exist to sell. Absent means unlimited, which is not the same as zero. */
-  quantityAvailable: z.number().int().min(0).max(1_000_000).optional(),
-  maxPerOrder: z.number().int().positive().max(1000).optional(),
+  quantityAvailable: z
+    .number({ message: "How many are available must be a whole number" })
+    .int("How many are available must be a whole number")
+    .min(0, "How many are available cannot be negative")
+    .max(1_000_000, "How many are available must be 1,000,000 or less")
+    .optional(),
+  maxPerOrder: z
+    .number({ message: "The per-person limit must be a whole number" })
+    .int("The per-person limit must be a whole number")
+    .positive("The per-person limit must be at least 1")
+    .max(1000, "The per-person limit must be 1,000 or less")
+    .optional(),
   /** Set only by the upload action, which returns a URL already scoped to this collection — never typed in by hand. */
   imageUrl: z.string().trim().url().max(500).optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
@@ -563,6 +617,31 @@ export const setCollectionRecurrenceSchema = z.object({
 });
 
 export type SetCollectionRecurrenceInput = z.infer<typeof setCollectionRecurrenceSchema>;
+
+/**
+ * A recurring plan's terms (20261202100000): when each payment is due, how
+ * long before an unpaid period counts as overdue, and how the plan ends. The
+ * database re-checks every rule (due date inside the period, end not before
+ * what is already open) and applies them to periods not opened yet only.
+ */
+export const recurringPlanTermsSchema = z
+  .object({
+    collectionId: z.string().uuid(),
+    dueAfterDays: z.number().int().min(0, "The due date cannot be before the period starts").max(364),
+    graceDays: z.number().int().min(0).max(60, "Grace is at most 60 days"),
+    endsOn: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a date like 2027-12-31")
+      .nullable(),
+    periodCount: z.number().int().min(1, "At least one payment").max(520, "At most 520 payments").nullable(),
+  })
+  .refine((value) => value.endsOn === null || value.periodCount === null, {
+    path: ["periodCount"],
+    message: "Choose an end date or a number of payments, not both",
+  });
+
+export type RecurringPlanTermsInput = z.infer<typeof recurringPlanTermsSchema>;
 
 // ── A fundraiser's story (§5, §19) ─────────────────────────────────────────
 

@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 
 import {
   closesAt,
+  closingInstant,
   ContributionWindowError,
+  isCalendarDate,
   isOpenForContributions,
+  lagosCalendarDate,
+  openingInstant,
 } from "../src/contribution-window.ts";
 
 /**
@@ -219,5 +223,47 @@ describe("closesAt() — when does the collection close, in UTC", () => {
   it("refuses a malformed date", () => {
     assert.throws(() => closesAt("2026-02-30"), ContributionWindowError);
     assert.throws(() => closesAt("badly-formed"), ContributionWindowError);
+  });
+});
+
+describe("openingInstant() / closingInstant() / lagosCalendarDate() — what the date-only form stores", () => {
+  it("stores an opening date as 00:00 Lagos on that day", () => {
+    assert.equal(openingInstant("2026-12-01").toISOString(), "2026-11-30T23:00:00.000Z");
+  });
+
+  it("stores a closing date as 23:59:59 Lagos on that day", () => {
+    assert.equal(closingInstant("2026-12-01").toISOString(), "2026-12-01T22:59:59.000Z");
+  });
+
+  it("round-trips: the Lagos date of each stored instant is the date chosen", () => {
+    for (const day of ["2026-01-01", "2026-02-28", "2028-02-29", "2026-11-30", "2026-12-31"]) {
+      assert.equal(lagosCalendarDate(openingInstant(day)), day);
+      assert.equal(lagosCalendarDate(closingInstant(day)), day);
+    }
+  });
+
+  it("allows a one-day window: same-day close is after same-day open (deadline_at > starts_at)", () => {
+    assert.ok(closingInstant("2026-12-01").getTime() > openingInstant("2026-12-01").getTime());
+  });
+
+  it("the stored instants open and close the window on the chosen days", () => {
+    const opens = lagosCalendarDate(openingInstant("2026-12-01"));
+    const closes = lagosCalendarDate(closingInstant("2026-12-05"));
+    assert.equal(isOpenForContributions(opens, closes, atUtc("2026-11-30T22:59:59.999Z")).open, false); // 23:59 Lagos, Nov 30
+    assert.equal(isOpenForContributions(opens, closes, atUtc("2026-11-30T23:00:00.000Z")).open, true); // 00:00 Lagos, Dec 1
+    assert.equal(isOpenForContributions(opens, closes, atUtc("2026-12-05T22:59:59.999Z")).open, true); // 23:59 Lagos, Dec 5
+    assert.equal(isOpenForContributions(opens, closes, atUtc("2026-12-05T23:00:00.000Z")).open, false); // 00:00 Lagos, Dec 6
+  });
+
+  it("knows a calendar date from anything else", () => {
+    assert.equal(isCalendarDate("2026-12-01"), true);
+    assert.equal(isCalendarDate("2026-02-30"), false);
+    assert.equal(isCalendarDate("2026-12-01T09:00"), false);
+    assert.equal(isCalendarDate(""), false);
+  });
+
+  it("refuses to store a malformed date", () => {
+    assert.throws(() => openingInstant("2026-13-01"), ContributionWindowError);
+    assert.throws(() => closingInstant("tomorrow"), ContributionWindowError);
   });
 });

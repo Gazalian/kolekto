@@ -13,11 +13,10 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   deleteDraftCollectionAction,
-  openCollectionCycleAction,
+  setCollectionActivityVisibilityAction,
   setCollectionEventAction,
   setCollectionFieldsAction,
   setCollectionItemsAction,
-  setCollectionRecurrenceAction,
   setCollectionStoryAction,
   setCollectionSuggestedAmountsAction,
   setCollectionTiersAction,
@@ -27,13 +26,17 @@ import {
 } from "../actions.ts";
 import { AmountField } from "../AmountField.tsx";
 import { CoverUploader } from "../CoverUploader.tsx";
+import { GalleryEditor } from "../GalleryEditor.tsx";
 import { EventEditor, type EventDraft } from "../EventEditor.tsx";
 import { ItemsEditor, itemsToPayload, type ItemDraft } from "../ItemsEditor.tsx";
-import { RecurrenceEditor, type RecurrenceDraft } from "../RecurrenceEditor.tsx";
+import { RecurringPlanSettings } from "./RecurringPlanSettings.tsx";
+import { DESCRIPTION_MAX_LENGTH } from "../new/readiness.ts";
+import { RichTextField } from "../../../../../components/RichTextField.tsx";
 import { StoryEditor, type StoryDraft } from "../StoryEditor.tsx";
 import { SuggestedAmountsEditor } from "../SuggestedAmountsEditor.tsx";
 import { QuestionsEditor, questionsToFields, type QuestionDraft } from "../QuestionsEditor.tsx";
 import { TiersEditor, type TierDraft } from "../TiersEditor.tsx";
+import { dateInputFromTimestamp } from "../collection-dates.ts";
 
 /** A `datetime-local` input needs "YYYY-MM-DDTHH:mm" in local time, which is not what a timestamptz round-trips to. */
 function toLocalInput(value: string | null): string {
@@ -65,7 +68,13 @@ export function SettingsPanel({
   recurrence,
   cycles,
   canEdit,
+  canChangeAmount = false,
+  galleryUrls = [],
 }: {
+  /** collection.change_amount (second approver for a recurring plan's amount). */
+  canChangeAmount?: boolean;
+  /** A fundraiser's saved gallery, in order. Empty before one is saved (the cover then stands alone). */
+  galleryUrls?: string[];
   slug: string;
   collection: Collection;
   tiers: CollectionTier[];
@@ -81,14 +90,20 @@ export function SettingsPanel({
 
   const [name, setName] = useState(collection.name);
   const [description, setDescription] = useState(collection.description ?? "");
-  const [deadlineAt, setDeadlineAt] = useState(toLocalInput(collection.deadline_at));
-  const [startsAt, setStartsAt] = useState(toLocalInput(collection.starts_at));
+  // Opening and closing are Lagos calendar dates (D-29): a date, no time.
+  const [deadlineAt, setDeadlineAt] = useState(dateInputFromTimestamp(collection.deadline_at));
+  const [startsAt, setStartsAt] = useState(dateInputFromTimestamp(collection.starts_at));
   const [visibility, setVisibility] = useState(collection.visibility);
   const [fixedAmount, setFixedAmount] = useState(nairaFromKobo(collection.fixed_amount_kobo));
   const [minAmount, setMinAmount] = useState(nairaFromKobo(collection.min_amount_kobo));
   const [maxAmount, setMaxAmount] = useState(nairaFromKobo(collection.max_amount_kobo));
   const [targetAmount, setTargetAmount] = useState(nairaFromKobo(collection.target_amount_kobo));
   const [thankYouMessage, setThankYouMessage] = useState(collection.thank_you_message ?? "");
+  const isFundraiser = collection.category === "fundraiser";
+  const [allowAnonymous, setAllowAnonymous] = useState(collection.allow_anonymous);
+  const [showActivity, setShowActivity] = useState(
+    (collection.display_options as Record<string, unknown> | null)?.show_recent_contributors === true,
+  );
 
   const [tierDrafts, setTierDrafts] = useState<TierDraft[]>(
     tiers.map((tier) => ({
@@ -136,12 +151,6 @@ export function SettingsPanel({
     why: collection.story_why ?? "",
     impact: collection.story_impact ?? "",
   });
-  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft>({
-    frequency: recurrence?.frequency ?? "monthly",
-    intervalCount: String(recurrence?.interval_count ?? 1),
-    startsOn: recurrence?.starts_on ?? "",
-    dueAfterDays: String(recurrence?.due_after_days ?? 0),
-  });
 
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -188,9 +197,20 @@ export function SettingsPanel({
         deadlineAt,
         visibility,
         allowNonMembers: collection.allow_non_members,
-        allowAnonymous: collection.allow_anonymous,
+        allowAnonymous: isFundraiser ? allowAnonymous : collection.allow_anonymous,
         thankYouMessage: thankYouMessage || undefined,
       });
+      if (!result.error && isFundraiser) {
+        const shown = await setCollectionActivityVisibilityAction(slug, collection.slug, {
+          collectionId: collection.id,
+          show: showActivity,
+        });
+        if (shown.error) {
+          setMessage({ tone: "danger", text: `Saved, except whether recent donations are shown: ${shown.error}` });
+          router.refresh();
+          return;
+        }
+      }
       setMessage(
         result.error ? { tone: "danger", text: result.error } : { tone: "success", text: "Saved." },
       );
@@ -200,10 +220,16 @@ export function SettingsPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      {!isDraft && !isFinished && (
+      {!isDraft && !isFinished && collection.schedule !== "recurring" && (
         <Banner tone="info">
           This collection is published, so what it asks people to pay is fixed. Its wording, dates and visibility can
           still be changed. Changing an amount after publication needs a second approver, which is not built yet.
+        </Banner>
+      )}
+      {!isDraft && !isFinished && collection.schedule === "recurring" && (
+        <Banner tone="info">
+          This plan is published. Its wording and visibility can still be changed here, and its amount, due date,
+          grace and end under “The plan” — those apply to periods that have not opened yet.
         </Banner>
       )}
       {isFinished && (
@@ -216,23 +242,29 @@ export function SettingsPanel({
         <CardBody className="flex flex-col gap-4">
           <h2 className="text-sm font-semibold text-[var(--color-text)]">Details</h2>
           <TextField label="Name" value={name} disabled={isFinished} onChange={(event) => setName(event.target.value)} />
-          <TextAreaField
+          <RichTextField
             label="What this is for"
+            hint="Optional. Shown on the collection page."
+            maxLength={DESCRIPTION_MAX_LENGTH}
             value={description}
             disabled={isFinished}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={setDescription}
           />
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Opens"
-              type="datetime-local"
+              type="date"
+              hint="Optional. From the start of this day, Lagos time."
               value={startsAt}
               disabled={isFinished}
               onChange={(event) => setStartsAt(event.target.value)}
             />
             <TextField
-              label="Deadline"
-              type="datetime-local"
+              label="Closes"
+              type="date"
+              hint="Optional. Open through the end of this day, Lagos time."
+              min={startsAt || undefined}
+              {...(startsAt && deadlineAt && deadlineAt < startsAt ? { error: "Must be on or after the opening date." } : {})}
               value={deadlineAt}
               disabled={isFinished}
               onChange={(event) => setDeadlineAt(event.target.value)}
@@ -274,6 +306,43 @@ export function SettingsPanel({
               </option>
             ) : null}
           </SelectField>
+
+          {isFundraiser && (
+            <fieldset className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3">
+              <legend className="px-1 text-sm font-semibold text-[var(--color-text)]">On the campaign page</legend>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={showActivity}
+                  disabled={isFinished}
+                  onChange={(event) => setShowActivity(event.target.checked)}
+                />
+                <span>
+                  Show recent donations
+                  <span className="block text-xs text-[var(--color-text-muted)]">
+                    Amount and day of each gift, with the donor&apos;s first name and last initial or &ldquo;Anonymous&rdquo;.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={allowAnonymous}
+                  disabled={isFinished}
+                  onChange={(event) => setAllowAnonymous(event.target.checked)}
+                />
+                <span>
+                  Let donors give anonymously
+                  <span className="block text-xs text-[var(--color-text-muted)]">
+                    Their name is hidden from the public; the gift still counts and its amount still shows. You keep the
+                    name in your records.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
 
           <TextAreaField
             label="Thank-you message"
@@ -529,107 +598,42 @@ export function SettingsPanel({
       )}
 
       {collection.schedule === "recurring" && (
-        <Card>
-          <CardBody className="flex flex-col gap-4">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">How this repeats</h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                {isDraft
-                  ? "Set before you publish. Members agree to a schedule, so it cannot change afterwards."
-                  : "Fixed, because members agreed to it. Close this collection and start another if it has to change."}
-              </p>
-            </div>
-
-            {isDraft ? (
-              <>
-                <RecurrenceEditor recurrence={recurrenceDraft} onChange={setRecurrenceDraft} />
-                <Button
-                  variant="secondary"
-                  loading={isPending}
-                  onClick={() =>
-                    save("Schedule saved.", () =>
-                      setCollectionRecurrenceAction(slug, collection.slug, {
-                        collectionId: collection.id,
-                        frequency: recurrenceDraft.frequency,
-                        intervalCount: Number(recurrenceDraft.intervalCount) || 1,
-                        ...(recurrenceDraft.startsOn ? { startsOn: recurrenceDraft.startsOn } : {}),
-                        dueAfterDays: Number(recurrenceDraft.dueAfterDays) || 0,
-                      }),
-                    )
-                  }
-                >
-                  Save schedule
-                </Button>
-              </>
-            ) : (
-              <>
-                <p className="text-sm text-[var(--color-text)]">
-                  {recurrence
-                    ? `${recurrence.frequency}, every ${recurrence.interval_count}, from ${recurrence.starts_on}`
-                    : "No schedule was set before this collection was published."}
-                </p>
-
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium text-[var(--color-text)]">Periods</p>
-                  {cycles.length === 0 ? (
-                    <p className="text-sm text-[var(--color-text-muted)]">No period has been opened yet.</p>
-                  ) : (
-                    <ul className="flex flex-col gap-1 text-sm text-[var(--color-text-muted)]">
-                      {cycles.map((cycle) => (
-                        <li key={cycle.id}>
-                          {cycle.cycle_key} — {cycle.period_start} to {cycle.period_end}
-                          {cycle.closed_at && " (closed)"}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Opening a period does not ask anyone for money. You add that period&apos;s obligations from the
-                    Members tab, as a separate step.
-                  </p>
-                </div>
-
-                {!isFinished && recurrence && (
-                  <Button
-                    variant="secondary"
-                    loading={isPending}
-                    onClick={() => {
-                      setMessage(null);
-                      startTransition(async () => {
-                        const result = await openCollectionCycleAction(slug, collection.slug, collection.id);
-                        setMessage(
-                          result.error
-                            ? { tone: "danger", text: result.error }
-                            : { tone: "success", text: `Opened ${result.cycleKey}.` },
-                        );
-                        if (!result.error) router.refresh();
-                      });
-                    }}
-                  >
-                    Open the next period
-                  </Button>
-                )}
-              </>
-            )}
-          </CardBody>
-        </Card>
+        <RecurringPlanSettings
+          slug={slug}
+          collection={collection}
+          recurrence={recurrence}
+          cycles={cycles}
+          canChangeAmount={canChangeAmount}
+        />
       )}
 
       <Card>
         <CardBody className="flex flex-col gap-4">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--color-text)]">Flyer</h2>
+            <h2 className="text-sm font-semibold text-[var(--color-text)]">{isFundraiser ? "Campaign photos" : "Flyer"}</h2>
             <p className="text-xs text-[var(--color-text-muted)]">
-              An optional image at the top of the public page.
+              {isFundraiser
+                ? "Shown as a gallery at the top of the campaign page. The first photo is the cover."
+                : "An optional image at the top of the public page."}
             </p>
           </div>
-          <CoverUploader
-            slug={slug}
-            collectionSlug={collection.slug}
-            collectionId={collection.id}
-            coverImageUrl={collection.cover_image_url}
-            disabled={isFinished}
-          />
+          {isFundraiser ? (
+            <GalleryEditor
+              slug={slug}
+              collectionSlug={collection.slug}
+              collectionId={collection.id}
+              initialUrls={galleryUrls.length > 0 ? galleryUrls : collection.cover_image_url ? [collection.cover_image_url] : []}
+              disabled={isFinished}
+            />
+          ) : (
+            <CoverUploader
+              slug={slug}
+              collectionSlug={collection.slug}
+              collectionId={collection.id}
+              coverImageUrl={collection.cover_image_url}
+              disabled={isFinished}
+            />
+          )}
         </CardBody>
       </Card>
 

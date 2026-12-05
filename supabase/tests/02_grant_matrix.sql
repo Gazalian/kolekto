@@ -82,7 +82,19 @@ select bag_eq(
             -- collection. Rate-limited, one generic answer, never returns a
             -- name, code or contact; the grant check re-verifies everything
             -- live (proved in 76_membership_access.sql).
-            ('validate_membership_id'), ('resolve_membership_access_grant') $$,
+            ('validate_membership_id'), ('resolve_membership_access_grant'),
+            -- 2026-12-01 (20261201100000): what a published collection page
+            -- shows — a fundraiser's pictures, the stock still left, a
+            -- fundraiser's raised total (each figure null where the host hid
+            -- it) and its donation list (names only where the giver chose to
+            -- be named). Same publication gate as get_public_collection;
+            -- proved in 81_fundraiser_gallery_progress_anonymity.sql.
+            ('get_public_collection_images'), ('get_public_collection_stock'),
+            ('get_public_collection_progress'), ('get_public_collection_activity'),
+            -- 2026-12-02 (20261202100000): the identified member's own open
+            -- periods on a recurring collection. Same gate and exposure as
+            -- get_collection_member_context (proved in 82_recurring_period_tracking.sql).
+            ('get_member_payable_periods') $$,
   'anon can execute exactly the whitelisted public-collection-page functions plus redeem_invite_link (MEM-05)'
 );
 
@@ -162,7 +174,11 @@ select bag_eq(
       -- deliberately NOT here: its raw payloads carry contributor PII.
       ('payment_limits'), ('contribution_intents'), ('payment_attempts'),
       ('payment_attempt_lines'), ('stock_reservations'),
-      ('contributions'), ('contribution_lines')
+      ('contributions'), ('contribution_lines'),
+      -- 2026-12-01 (20261201100000): a fundraiser's pictures. Readable by
+      -- officers holding community.view_dashboard (RLS decides the rows);
+      -- written only through app.set_collection_gallery.
+      ('collection_images')
   $$,
   'authenticated can SELECT exactly the allowlisted tables and no others'
 );

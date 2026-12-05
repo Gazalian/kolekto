@@ -1,25 +1,30 @@
 "use client";
 
-import { Banner, Button, SelectField, TextAreaField, TextField } from "@kolekto/ui";
+import { Banner, Button, FlowArt, isFlowArtKind, SelectField, TextField } from "@kolekto/ui";
 import { normalisePrefix, referenceExample } from "@kolekto/domain";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition, type ReactNode } from "react";
+import { type CSSProperties, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { emptyCodes, type CodeDraft } from "./codeDefaults.ts";
 import type { MemberGroup } from "@kolekto/db";
 import type { CollectionAudienceMode } from "@kolekto/validation";
 import { AmountField } from "../AmountField.tsx";
+import { IntegerField } from "../IntegerField.tsx";
+import { QUANTITY_RANGES } from "../numeric-input.ts";
+import { lagosToday } from "../collection-dates.ts";
 import { AudiencePicker, AUDIENCE_LABELS } from "../AudiencePicker.tsx";
 import {
   createCollectionAction,
   rememberStepAction,
+  setCollectionActivityVisibilityAction,
   setCollectionAudienceAction,
   setCollectionEventAction,
   setCollectionFeeModeAction,
   setCollectionFieldsAction,
   setCollectionItemsAction,
   setCollectionRecurrenceAction,
+  updateRecurringPlanAction,
   setCollectionStoryAction,
   setCollectionSuggestedAmountsAction,
   setCollectionTiersAction,
@@ -27,6 +32,9 @@ import {
 } from "../actions.ts";
 import { saveCodeSettingsAction } from "../[collectionSlug]/code-actions.ts";
 import { CoverUploader } from "../CoverUploader.tsx";
+import { GalleryEditor } from "../GalleryEditor.tsx";
+import { RichTextField } from "../../../../../components/RichTextField.tsx";
+import { DESCRIPTION_MAX_LENGTH } from "./readiness.ts";
 import { FeeConfigurator, type FeeBearerChoice } from "../FeeConfigurator.tsx";
 import { EventEditor, emptyEvent, type EventDraft } from "../EventEditor.tsx";
 import { emptyItem, ItemsEditor, itemsToPayload, type ItemDraft } from "../ItemsEditor.tsx";
@@ -48,9 +56,11 @@ import {
 } from "./flows.ts";
 import {
   eventEndProblem,
+  problemSectionIn,
   rangeProblem,
   resumeStep,
   sectionReady,
+  stepForProblemSection,
   stepReady,
   windowProblem,
   type WizardSnapshot,
@@ -130,6 +140,15 @@ export interface ExistingDraft {
   targetAmount: string;
   visibility: "public" | "unlisted";
   coverImageUrl: string | null;
+  /** A fundraiser's pictures in order (the first is the cover); the cover alone before a gallery was saved. */
+  galleryUrls: string[];
+  /** Fundraisers: donors may hide their name on the public page. */
+  allowAnonymous: boolean;
+  /** Fundraisers: the public page lists recent donations. */
+  showActivity: boolean;
+  /** Carried through unchanged, so saving a step never resets what Settings set. */
+  allowNonMembers: boolean;
+  thankYouMessage: string;
   feeMode: FeeBearerChoice;
   suggestedAmounts: string[];
   story: StoryDraft;
@@ -166,6 +185,8 @@ function openingStep(existing: ExistingDraft, canConfigureCodes: boolean): numbe
     codes: existing.codes,
     canConfigureCodes,
     codesLocked: existing.codesLocked,
+    recurrence: existing.recurrence,
+    codeNumbers: existing.codes,
   });
 }
 
@@ -181,6 +202,7 @@ export function NewCollectionForm({
   groups,
   canConfigureCodes,
   existing,
+  focusSection,
 }: {
   slug: string;
   communityId: string;
@@ -189,6 +211,12 @@ export function NewCollectionForm({
   /** `collection.configure_codes` — owner and admin. Without it the references section explains rather than offers. */
   canConfigureCodes: boolean;
   existing?: ExistingDraft | undefined;
+  /**
+   * A publish problem's section ("amount", "tiers", …) from "Continue
+   * editing" on the draft page: open on the step that asks for it and bring
+   * it into view, instead of where the draft was last left.
+   */
+  focusSection?: string | undefined;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -203,8 +231,35 @@ export function NewCollectionForm({
 
   // A resumed draft starts where it stopped, never on the type picker: what
   // kind of collection this is has already been decided by rows that exist.
-  const [step, setStep] = useState(() => (existing ? openingStep(existing, canConfigureCodes) : 0));
+  const [step, setStep] = useState(() => {
+    if (!existing) return 0;
+    const focused = focusSection ? stepForProblemSection(flowFor(existing.flowKey), focusSection) : null;
+    return focused ?? openingStep(existing, canConfigureCodes);
+  });
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  // "Continue editing" names what is missing: bring that section into view
+  // and put the cursor in its first field, once, on arrival.
+  useEffect(() => {
+    if (!focusSection || !existing) return;
+    const resumed = flowFor(existing.flowKey);
+    const target = stepForProblemSection(resumed, focusSection);
+    const kind = target ? problemSectionIn(resumed.steps[target - 1]!, focusSection) : null;
+    if (!kind) return;
+    const element = document.querySelector<HTMLElement>(`[data-section="${kind}"]`);
+    if (!element) return;
+    element.scrollIntoView({ block: "center" });
+    element.querySelector<HTMLElement>("input, textarea, select, [contenteditable=true]")?.focus({ preventScroll: true });
+    // Mount only: the section is the one the host was sent to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A save that failed is shown where it can be seen: scrolled to and
+  // announced, on the step it belongs to, with everything typed kept.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [error]);
   const [draftHref, setDraftHref] = useState<string | null>(
     existing ? `/c/${slug}/collections/${existing.collectionSlug}` : null,
   );
@@ -244,6 +299,10 @@ export function NewCollectionForm({
     existing?.audienceMode ?? (FLOWS[0]!.participationMode === "open" ? "public" : "all_members"),
   );
   const [audienceGroupIds, setAudienceGroupIds] = useState<string[]>(existing?.audienceGroupIds ?? []);
+  // A fundraiser's giving options. A new campaign lists recent donations by
+  // default (the host can turn it off); anonymity is the host's choice.
+  const [allowAnonymous, setAllowAnonymous] = useState(existing?.allowAnonymous ?? false);
+  const [showActivity, setShowActivity] = useState(existing?.showActivity ?? true);
   // Set when the sales close date was filled in for the organiser, so the
   // field can say so (D6).
   const [salesCloseSuggested, setSalesCloseSuggested] = useState(false);
@@ -252,7 +311,9 @@ export function NewCollectionForm({
   const [deadlinePassed, setDeadlinePassed] = useState(false);
   function chooseDeadline(value: string): void {
     setDeadlineAt(value);
-    setDeadlinePassed(value !== "" && Date.parse(value) < Date.now());
+    // Both are YYYY-MM-DD, so text order is date order. The closing date
+    // itself is still open (D-29: open through the end of that day).
+    setDeadlinePassed(value !== "" && value < lagosToday());
   }
 
   const current = steps[step]!;
@@ -261,6 +322,8 @@ export function NewCollectionForm({
 
   const snapshot: WizardSnapshot = {
     name,
+    description,
+    story,
     eventStartsAt: eventDraft.startsAt,
     eventEndsAt: eventDraft.endsAt,
     fixedAmount,
@@ -277,6 +340,8 @@ export function NewCollectionForm({
     codes,
     canConfigureCodes,
     codesLocked,
+    recurrence,
+    codeNumbers: codes,
   };
   const canContinue = stepReady(current, snapshot, flow);
   const nameReady = sectionReady("basics", snapshot, flow);
@@ -305,6 +370,11 @@ export function NewCollectionForm({
       startsAt,
       deadlineAt,
       visibility,
+      // Every update writes these columns, so they are always sent — a step
+      // save must not quietly reset a setting made elsewhere.
+      allowAnonymous: flow.category === "fundraiser" ? allowAnonymous : false,
+      allowNonMembers: existing?.allowNonMembers ?? false,
+      ...(existing?.thankYouMessage ? { thankYouMessage: existing.thankYouMessage } : {}),
     };
   }
 
@@ -415,10 +485,14 @@ export function NewCollectionForm({
     try {
       await run();
     } catch (cause) {
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      const network = offline || (cause instanceof TypeError && /fetch|network/i.test(cause.message));
       setError(
-        cause instanceof Error && cause.message
-          ? `That did not save: ${cause.message}. Your earlier steps are still saved.`
-          : "That did not save. Your earlier steps are still saved — try again.",
+        network
+          ? "Kolekto could not be reached — check your connection and press the button again. Nothing you typed on this step is lost, and earlier steps are saved."
+          : cause instanceof Error && cause.message
+            ? `That did not save: ${cause.message}. Nothing you typed is lost — correct it and try again.`
+            : "That did not save. Nothing you typed is lost — try again.",
       );
     }
   }
@@ -519,9 +593,18 @@ export function NewCollectionForm({
       if (!ok) return null;
     }
 
+    // Whether the campaign page lists recent donations. Presentation only.
+    if (has("audience") && flow.category === "fundraiser") {
+      const ok = await save("whether recent donations are shown", () =>
+        setCollectionActivityVisibilityAction(slug, row.slug, { collectionId: row.id, show: showActivity }),
+      );
+      if (!ok) return null;
+    }
+
     if (has("openAmount") || has("goal")) {
       const suggestions = suggestedAmounts.map((amount) => amount.trim()).filter((amount) => amount !== "");
-      if (suggestions.length > 0) {
+      // A fundraiser's goal step can clear old suggestions, so it always saves.
+      if (suggestions.length > 0 || has("goal")) {
         const ok = await save("the suggested amounts", () =>
           setCollectionSuggestedAmountsAction(slug, row.slug, { collectionId: row.id, amounts: suggestions }),
         );
@@ -546,12 +629,24 @@ export function NewCollectionForm({
         setCollectionRecurrenceAction(slug, row.slug, {
           collectionId: row.id,
           frequency: recurrence.frequency,
-          intervalCount: Number(recurrence.intervalCount) || 1,
+          intervalCount: Number(recurrence.intervalCount),
           ...(recurrence.startsOn ? { startsOn: recurrence.startsOn } : {}),
           dueAfterDays: Number(recurrence.dueAfterDays) || 0,
         }),
       );
       if (!ok) return null;
+      // The plan's terms (grace, end) live beside the schedule. A draft's
+      // amount is part of its details, so none is sent here.
+      const terms = await save("the plan's end and grace period", () =>
+        updateRecurringPlanAction(slug, row.slug, {
+          collectionId: row.id,
+          dueAfterDays: Number(recurrence.dueAfterDays) || 0,
+          graceDays: Number(recurrence.graceDays) || 0,
+          endsOn: recurrence.endMode === "date" && recurrence.endsOn ? recurrence.endsOn : null,
+          periodCount: recurrence.endMode === "count" && recurrence.periodCount ? Number(recurrence.periodCount) : null,
+        }),
+      );
+      if (!terms) return null;
     }
 
     // Configuration, not a charge. Nothing here records or moves money.
@@ -619,7 +714,7 @@ export function NewCollectionForm({
           deadlineAt.trim() === "" &&
           eventDraft.startsAt.trim() !== ""
         ) {
-          setDeadlineAt(eventDraft.startsAt);
+          setDeadlineAt(eventDraft.startsAt.slice(0, 10));
           setSalesCloseSuggested(true);
         }
 
@@ -664,7 +759,7 @@ export function NewCollectionForm({
         <Link href={`/c/${slug}/collections`} className="text-xs font-medium text-[var(--color-text-muted)] hover:underline">
           ← Collections
         </Link>
-        <h1 className="text-xl font-semibold text-[var(--color-text)]">
+        <h1 className="mt-1 text-[26px] font-extrabold leading-[1.15] tracking-[-0.03em] text-[var(--color-text)] sm:text-[30px]">
           {step === 0
             ? "New collection"
             : existing
@@ -714,26 +809,48 @@ export function NewCollectionForm({
 
       {/* ── Type picker ─────────────────────────────────────────────────── */}
       {shows("purpose") && (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold text-[var(--color-text)]">{PURPOSE_STEP.heading}</h2>
-          {FLOWS.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              onClick={() => chooseFlow(option)}
-              className="flex flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-left transition-colors hover:border-[var(--color-border-strong)]"
-            >
-              <span className="font-medium text-[var(--color-text)]">{option.title}</span>
-              <span className="text-sm text-[var(--color-text-muted)]">{option.description}</span>
-              <span className="text-xs text-[var(--color-text-faint)]">{option.example}</span>
-            </button>
-          ))}
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-[17px] font-bold tracking-[-0.015em] text-[var(--color-text)]">{PURPOSE_STEP.heading}</h2>
+            <p className="mt-0.5 text-sm text-[var(--color-text-muted)]">Pick the one closest to what you need. Each asks only its own questions.</p>
+          </div>
+          {/* One card per way of collecting. The title is the first text in the
+              button, so its accessible name starts with it (the e2e helpers
+              click /^Recurring/ and so on); the drawing is decorative. */}
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+            {FLOWS.map((option, index) => (
+              <button
+                key={option.key}
+                type="button"
+                onClick={() => chooseFlow(option)}
+                style={{ "--k-i": index, "--flow-art": `var(--cat-${option.category}-art)` } as CSSProperties}
+                // An odd last card (seven types, two columns) spans the row instead of sitting alone.
+                className="k-rise group relative flex items-start gap-3.5 rounded-[var(--radius-lg)] sm:[&:last-child:nth-child(odd)]:col-span-2 border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5 text-left shadow-[var(--shadow-sm)] transition-[border-color,box-shadow,transform] duration-[var(--duration-base)] ease-[var(--ease-out)] hover:-translate-y-0.5 hover:border-[var(--flow-art)] hover:shadow-[var(--shadow-md)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none active:translate-y-0 sm:p-4"
+              >
+                {isFlowArtKind(option.key) && (
+                  <FlowArt
+                    kind={option.key}
+                    className="h-14 w-14 transition-transform duration-[var(--duration-base)] ease-[var(--ease-out)] group-hover:-rotate-3 group-hover:scale-105"
+                  />
+                )}
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5 pr-5">
+                  <span className="text-[15px] font-bold leading-5 tracking-[-0.01em] text-[var(--color-text)]">{option.title}</span>
+                  <span className="text-[13px] leading-[18px] text-[var(--color-text-muted)]">{option.description}</span>
+                  <span className="mt-1 text-xs leading-4 text-[var(--color-text-faint)]">{option.example}</span>
+                </span>
+                <ArrowRight
+                  aria-hidden="true"
+                  className="absolute right-3.5 top-4 h-4 w-4 text-[var(--color-text-faint)] transition-[transform,color] duration-[var(--duration-base)] group-hover:translate-x-0.5 group-hover:text-[var(--flow-art)]"
+                />
+              </button>
+            ))}
+          </div>
         </section>
       )}
 
       {/* ── Basics ──────────────────────────────────────────────────────── */}
       {shows("basics") && (
-        <section className="flex flex-col gap-4">
+        <section data-section="basics" className="flex flex-col gap-4">
           <TextField
             label={`What is this ${flow.vocabulary.noun} called?`}
             hint={`People see this. e.g. ${flow.namePlaceholder}`}
@@ -741,11 +858,12 @@ export function NewCollectionForm({
             required
             onChange={(event) => setName(event.target.value)}
           />
-          <TextAreaField
+          <RichTextField
             label="What is it for?"
             hint={`Optional. ${flow.descriptionPlaceholder}`}
+            maxLength={DESCRIPTION_MAX_LENGTH}
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={setDescription}
           />
         </section>
       )}
@@ -763,7 +881,7 @@ export function NewCollectionForm({
 
       {/* ── The event, flyer included (§18) ──────────────────────────────── */}
       {shows("event") && (
-        <section className="flex flex-col gap-4">
+        <section data-section="event" className="flex flex-col gap-4">
           <TextField
             label="What is the event called?"
             hint={`e.g. ${flow.namePlaceholder}`}
@@ -772,11 +890,12 @@ export function NewCollectionForm({
             onChange={(event) => setName(event.target.value)}
             onBlur={ensureDraft}
           />
-          <TextAreaField
+          <RichTextField
             label="What is it?"
             hint={`Optional. ${flow.descriptionPlaceholder}`}
+            maxLength={DESCRIPTION_MAX_LENGTH}
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={setDescription}
           />
 
           <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3">
@@ -795,7 +914,7 @@ export function NewCollectionForm({
 
       {/* ── The story (§15) ─────────────────────────────────────────────── */}
       {shows("story") && (
-        <section className="flex flex-col gap-4">
+        <section data-section="story" className="flex flex-col gap-4">
           <TextField
             label="What are you raising money for?"
             hint={`The campaign's title. e.g. ${flow.namePlaceholder}`}
@@ -804,19 +923,31 @@ export function NewCollectionForm({
             onChange={(event) => setName(event.target.value)}
             onBlur={ensureDraft}
           />
-          <TextAreaField
-            label="One line people see beside the title"
+          <RichTextField
+            label="A short summary people see beside the title"
             hint={`Optional. ${flow.descriptionPlaceholder}`}
+            size="compact"
+            allowHeadings={false}
+            maxLength={DESCRIPTION_MAX_LENGTH}
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={setDescription}
           />
 
           <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3">
-            <p className="text-sm font-medium text-[var(--color-text)]">Campaign image</p>
+            <p className="text-sm font-medium text-[var(--color-text)]">Campaign photos</p>
             <p className="text-xs text-[var(--color-text-muted)]">
-              The largest thing on the page. A photograph of what you are raising money for does more than any sentence.
+              The largest thing on the page. Photographs of what you are raising money for do more than any sentence —
+              add several, and choose which one leads.
             </p>
-            {coverControl("image")}
+            <GalleryEditor
+              slug={slug}
+              collectionSlug={draftSlug}
+              collectionId={draftId}
+              initialUrls={existing?.galleryUrls ?? (coverImageUrl ? [coverImageUrl] : [])}
+              ensureCollection={draftForUpload}
+              unavailableReason={draftId || nameReady ? null : "Add a title first — the photos are saved with it."}
+              onChanged={(urls) => setCoverImageUrl(urls[0] ?? null)}
+            />
           </div>
 
           <StoryEditor story={story} onChange={setStory} />
@@ -825,7 +956,7 @@ export function NewCollectionForm({
 
       {/* ── Amounts ─────────────────────────────────────────────────────── */}
       {shows("amount") && (
-        <section className="flex flex-col gap-4">
+        <section data-section="amount" className="flex flex-col gap-4">
           <AmountField
             label={flow.schedule === "recurring" ? "Amount per period" : "Amount each person pays"}
             value={fixedAmount}
@@ -865,7 +996,16 @@ export function NewCollectionForm({
             value={targetAmount}
             onValueChange={setTargetAmount}
           />
-          <SuggestedAmountsEditor amounts={suggestedAmounts} onChange={setSuggestedAmounts} />
+          {suggestedAmounts.some((amount) => amount.trim() !== "") ? (
+            // A campaign made before one-tap amounts became automatic keeps
+            // its own until the host clears them.
+            <SuggestedAmountsEditor amounts={suggestedAmounts} onChange={setSuggestedAmounts} />
+          ) : (
+            <p className="rounded-[var(--radius-md)] bg-[var(--color-surface-sunken)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
+              Supporters get one-tap amounts from ₦5,000 to ₦100,000 (within any minimum you set), and can always type
+              their own. Nothing to set up here.
+            </p>
+          )}
           <AmountField
             label="Smallest donation"
             hint="Optional. Leave empty to accept any amount."
@@ -877,13 +1017,13 @@ export function NewCollectionForm({
 
       {/* ── Priced things ───────────────────────────────────────────────── */}
       {(shows("packages") || shows("tickets")) && (
-        <section className="flex flex-col gap-4">
+        <section data-section={shows("tickets") ? "tickets" : "packages"} className="flex flex-col gap-4">
           <TiersEditor tiers={tiers} onChange={setTiers} vocabulary={shows("tickets") ? "ticket" : "package"} />
         </section>
       )}
 
       {shows("items") && (
-        <section className="flex flex-col gap-4">
+        <section data-section="items" className="flex flex-col gap-4">
           {draftId && draftSlug ? (
             <ItemsEditor
               items={items}
@@ -929,9 +1069,9 @@ export function NewCollectionForm({
       )}
 
       {shows("schedule") && (
-        <section className="flex flex-col gap-3">
+        <section data-section="schedule" className="flex flex-col gap-3">
           {asksSeveral && <SectionTitle>How often</SectionTitle>}
-          <RecurrenceEditor recurrence={recurrence} onChange={setRecurrence} />
+          <RecurrenceEditor recurrence={recurrence} onChange={setRecurrence} amount={fixedAmount} />
         </section>
       )}
 
@@ -955,11 +1095,18 @@ export function NewCollectionForm({
 
       {/* ── Audience ────────────────────────────────────────────────────── */}
       {shows("audience") && (
-        <section className="flex flex-col gap-4">
-          <p className="text-sm text-[var(--color-text-muted)]">
-            This community has {memberCount} member{memberCount === 1 ? "" : "s"}. Choosing a group or the whole roll
-            does not ask anyone for money yet — you add the obligations yourself, once it is published.
-          </p>
+        <section data-section="audience" className="flex flex-col gap-4">
+          {flow.category === "fundraiser" ? (
+            <p className="rounded-[var(--radius-md)] bg-[var(--color-success-bg)] px-3 py-2.5 text-sm text-[var(--color-success-text)]">
+              <strong>Anyone with the link can donate</strong> — no account and no membership needed. That is the
+              default for a campaign. Choose members only if this appeal is just for them.
+            </p>
+          ) : (
+            <p className="text-sm text-[var(--color-text-muted)]">
+              This community has {memberCount} member{memberCount === 1 ? "" : "s"}. Choosing a group or the whole roll
+              does not ask anyone for money yet — you add the obligations yourself, once it is published.
+            </p>
+          )}
 
           <AudiencePicker
             value={audienceMode}
@@ -989,12 +1136,52 @@ export function NewCollectionForm({
             <option value="unlisted">Link only</option>
             <option value="public">Listed publicly</option>
           </SelectField>
+          <p className="-mt-2 text-xs text-[var(--color-text-muted)]">
+            Visibility is only about where it can be found. Who can {flow.category === "fundraiser" ? "donate" : "pay"} is
+            set above.
+          </p>
+
+          {flow.category === "fundraiser" && (
+            <div className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-4">
+              <SectionTitle>On the campaign page</SectionTitle>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-[var(--color-border-strong)]"
+                  checked={showActivity}
+                  onChange={(event) => setShowActivity(event.target.checked)}
+                />
+                <span>
+                  Show recent donations
+                  <span className="block text-xs text-[var(--color-text-muted)]">
+                    Each gift&apos;s amount and day, with the donor&apos;s first name and last initial — or
+                    &ldquo;Anonymous&rdquo;. Seeing others give builds trust.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-[var(--color-border-strong)]"
+                  checked={allowAnonymous}
+                  onChange={(event) => setAllowAnonymous(event.target.checked)}
+                />
+                <span>
+                  Let donors give anonymously
+                  <span className="block text-xs text-[var(--color-text-muted)]">
+                    Each donor chooses. An anonymous gift still counts toward the goal and shows its amount; only the
+                    name is hidden from the public. You still see it in your records.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
         </section>
       )}
 
       {/* ── Timing, type-aware (§21) ─────────────────────────────────────── */}
       {shows("timing") && (
-        <section className="flex flex-col gap-4 border-t border-[var(--color-border)] pt-4">
+        <section data-section="timing" className="flex flex-col gap-4 border-t border-[var(--color-border)] pt-4">
           <SectionTitle>
             {flow.timing === "sales_window"
               ? "When are tickets on sale?"
@@ -1008,29 +1195,49 @@ export function NewCollectionForm({
             <div className="grid gap-3 sm:grid-cols-2">
               <TextField
                 label={flow.timing === "sales_window" ? "Sales open" : "Orders open"}
-                type="datetime-local"
-                hint="Optional. Leave empty to open as soon as you publish."
+                type="date"
+                hint="Optional. Opens at the start of this day (Lagos time). Leave empty to open as soon as you publish."
                 value={startsAt}
                 onChange={(event) => setStartsAt(event.target.value)}
               />
               <TextField
                 label={flow.timing === "sales_window" ? "Sales close" : "Orders close"}
-                type="datetime-local"
+                type="date"
+                min={startsAt || undefined}
                 hint={
-                  salesCloseSuggested && deadlineAt === eventDraft.startsAt
-                    ? "Set to when the event starts. Change it if sales should close at another time."
-                    : "Optional."
+                  salesCloseSuggested && deadlineAt === eventDraft.startsAt.slice(0, 10)
+                    ? "Set to the day the event starts. Change it if sales should close on another day."
+                    : "Optional. Open through the end of this day (Lagos time)."
                 }
                 value={deadlineAt}
                 onChange={(event) => chooseDeadline(event.target.value)}
-                {...(windowProblem(startsAt, deadlineAt) ? { error: "Must be after sales open." } : {})}
+                {...(windowProblem(startsAt, deadlineAt) ? { error: "Must be on or after the opening date." } : {})}
+              />
+            </div>
+          ) : flow.timing === "campaign_end" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Campaign opens"
+                type="date"
+                hint="Optional. From the start of this day (Lagos time). Leave empty to open as soon as you publish."
+                value={startsAt}
+                onChange={(event) => setStartsAt(event.target.value)}
+              />
+              <TextField
+                label="Campaign ends"
+                type="date"
+                min={startsAt || undefined}
+                hint="Optional. Open through the end of this day (Lagos time). Leave it empty and it stays open until you close it."
+                value={deadlineAt}
+                onChange={(event) => chooseDeadline(event.target.value)}
+                {...(windowProblem(startsAt, deadlineAt) ? { error: "Must be on or after the opening date." } : {})}
               />
             </div>
           ) : (
             <TextField
-              label={flow.timing === "campaign_end" ? "Campaign ends" : "Closing date"}
-              type="datetime-local"
-              hint="Optional. Leave it empty and it stays open until you close it yourself."
+              label="Closing date"
+              type="date"
+              hint="Optional. Open through the end of this day (Lagos time). Leave it empty and it stays open until you close it yourself."
               value={deadlineAt}
               onChange={(event) => chooseDeadline(event.target.value)}
             />
@@ -1045,7 +1252,7 @@ export function NewCollectionForm({
           {flow.timing === "sales_window" &&
             eventDraft.startsAt &&
             deadlineAt &&
-            Date.parse(deadlineAt) > Date.parse(eventDraft.startsAt) && (
+            deadlineAt > eventDraft.startsAt.slice(0, 10) && (
               <Banner tone="info">Tickets will still be on sale after the event has started. Check that is intended.</Banner>
             )}
           {deadlinePassed && deadlineAt && (
@@ -1138,7 +1345,31 @@ export function NewCollectionForm({
         />
       )}
 
+      {/* A step opened directly ("Continue editing" → a section) can reach the
+          review with an earlier step still incomplete. Name it here, with a way
+          back, rather than leave it to the publish refusal. */}
+      {shows("review") &&
+        (() => {
+          const unfinished = flow.steps
+            .map((flowStep, index) => ({ flowStep, index: index + 1 }))
+            .filter(({ flowStep }) => !stepHas(flowStep, "review") && !stepReady(flowStep, snapshot, flow));
+          if (unfinished.length === 0) return null;
+          return (
+            <Banner tone="warning">
+              <span className="block font-medium">Still to finish before this can be published:</span>
+              <span className="mt-2 flex flex-wrap gap-2">
+                {unfinished.map(({ flowStep, index }) => (
+                  <Button key={index} type="button" variant="secondary" size="sm" onClick={() => setStep(index)}>
+                    {flowStep.label}
+                  </Button>
+                ))}
+              </span>
+            </Banner>
+          );
+        })()}
+
       {error && (
+        <div ref={errorRef} role="alert" tabIndex={-1} className="outline-none">
         <Banner tone="danger">
           {error}
           {draftHref && (
@@ -1150,6 +1381,7 @@ export function NewCollectionForm({
             </>
           )}
         </Banner>
+        </div>
       )}
 
       {/* The picker has no footer: choosing a type is how it moves on. On a
@@ -1248,20 +1480,19 @@ function ReferenceStep({
             </SelectField>
             {codes.style === "sequential" && (
               <>
-                <TextField
+                <IntegerField
                   label="Number of digits"
-                  type="number"
-                  min={1}
-                  max={8}
+                  range={QUANTITY_RANGES.referenceDigits}
+                  required
                   value={codes.digits}
-                  onChange={(event) => onChange({ ...codes, digits: event.target.value })}
+                  onValueChange={(value) => onChange({ ...codes, digits: value })}
                 />
-                <TextField
+                <IntegerField
                   label="Starting number"
-                  type="number"
-                  min={1}
+                  range={QUANTITY_RANGES.referenceStart}
+                  required
                   value={codes.startNumber}
-                  onChange={(event) => onChange({ ...codes, startNumber: event.target.value })}
+                  onValueChange={(value) => onChange({ ...codes, startNumber: value })}
                 />
               </>
             )}

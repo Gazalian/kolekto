@@ -4,13 +4,15 @@ import { futureEventStart, openPeopleView, openRoll } from "./helpers/collection
 import { sidebarLink } from "./helpers/nav.ts";
 import { expectPaymentReview } from "./helpers/payments.ts";
 import { chooseFeeBearer, configureReferences, fillTier, openWizard, walkWizard } from "./helpers/wizard.ts";
+import { forgeFieldOnTheWire, forgeQuantityOnTheWire } from "./helpers/forge.ts";
+import { amountField } from "./helpers/amount.ts";
 
 /**
  * One journey per kind of collection (§26–§33), in a real browser against the
  * real local stack.
  *
  * collections.spec.ts covers the fixed and packaged paths. These cover a
- * fundraiser's suggested amounts, an item order priced by quantity, a ticketed
+ * fundraiser's one-tap amounts, an item order priced by quantity, a ticketed
  * event's date and venue, a recurring charge's periods, and the flyer.
  *
  * M7.7 gave each type its own flow — different steps, different order,
@@ -76,7 +78,7 @@ const PNGS: Record<"red" | "green" | "blue", Buffer> = {
   ),
 };
 
-test("a fundraiser suggests amounts, and a contributor can still choose their own", async ({ page, browser }) => {
+test("a fundraiser offers one-tap amounts, and a contributor can still choose their own", async ({ page, browser }) => {
   await signInAsNewUser(page, "e2e-types");
   const communitySlug = await createCommunity(page, `E2E Fundraiser ${Date.now()}`);
 
@@ -90,31 +92,25 @@ test("a fundraiser suggests amounts, and a contributor can still choose their ow
     fill: {
       story: async (p) => {
         await p.getByLabel("What are you raising money for?").fill("Medical Fund 2026");
-        await p.getByLabel("What is this for?").fill("Emergency surgery for a member's father.");
-        await p.getByLabel("Why does this matter?").fill("He is the sole provider for six children.");
-        await p.getByLabel("What will donations fund?").fill("₦500,000 covers the full theatre bill.");
+        await p.getByRole("textbox", { name: "What is this for?" }).fill("Emergency surgery for a member's father.");
+        await p.getByRole("textbox", { name: "Why does this matter?" }).fill("He is the sole provider for six children.");
+        await p.getByRole("textbox", { name: "What will donations fund?" }).fill("₦500,000 covers the full theatre bill.");
       },
       goal: async (p) => {
         await p.getByLabel("Fundraising goal").fill("500000");
         await p.getByLabel("Smallest donation").fill("1000");
 
-        // By role: "Suggestion 1" as a label also matches the "Remove
-        // suggestion 1" button beside the field.
-        await p.getByRole("button", { name: "Add a suggested amount" }).click();
-        await p.getByRole("textbox", { name: "Suggestion 1" }).fill("5000");
-        await p.getByRole("button", { name: "Add a suggested amount" }).click();
-        await p.getByRole("textbox", { name: "Suggestion 2" }).fill("20000");
+        // Session 76: the host no longer types suggestions. Supporters get
+        // the standard one-tap amounts, and the step says so.
+        await expect(p.getByText(/Supporters get one-tap amounts from ₦5,000 to ₦100,000/)).toBeVisible();
+        await expect(p.getByRole("button", { name: "Add a suggested amount" })).toHaveCount(0);
       },
       fees: async (p) => {
         // §6: an open campaign has no single price, so the preview is priced
-        // at the suggestions the organiser just set — their own figures, not
-        // an invented one.
-        // The fee decision shares this screen with the amounts, so one example
-        // shows until the rest are asked for.
-        await expect(p.getByText("If somebody gives ₦5,000")).toBeVisible();
-        await expect(p.getByText("If somebody gives ₦20,000")).toHaveCount(0);
-        await p.getByRole("button", { name: /Show for each amount/ }).click();
-        await expect(p.getByText("If somebody gives ₦20,000")).toBeVisible();
+        // at the organiser's own figure — the smallest donation just set —
+        // not an invented one. One figure, so one example.
+        await expect(p.getByText(/^₦1,000( \+ applicable fees)?$/).first()).toBeVisible();
+        await expect(p.getByRole("button", { name: /Show for each amount/ })).toHaveCount(0);
       },
       review: async (p) => {
         // §23: a campaign is reviewed by reading its story back.
@@ -126,7 +122,6 @@ test("a fundraiser suggests amounts, and a contributor can still choose their ow
 
   await expect(page).toHaveURL(/\/collections\/medical-fund-2026/, { timeout: 45_000 });
   await page.waitForLoadState("networkidle");
-  await expect(page.getByText("₦5,000 · ₦20,000")).toBeVisible();
 
   await publish(page);
 
@@ -139,13 +134,16 @@ test("a fundraiser suggests amounts, and a contributor can still choose their ow
   await expect(contributor.getByText("Emergency surgery for a member's father.")).toBeVisible();
   await expect(contributor.getByText("₦500,000 covers the full theatre bill.")).toBeVisible();
 
-  // A suggestion fills the field; it does not decide the amount. The server
-  // resolves what is actually owed from what the form sends.
+  // A one-tap amount fills the field; it does not decide the amount. The
+  // server resolves what is actually owed from what the form sends.
+  await expect(contributor.getByRole("group", { name: "Choose an amount" })).toBeVisible();
   await contributor.getByRole("button", { name: "₦20,000" }).click();
-  await expect(contributor.getByLabel("How much would you like to contribute?")).toHaveValue("20000");
+  await expect(contributor.getByRole("button", { name: "₦20,000" })).toHaveAttribute("aria-pressed", "true");
+  const ownAmount = contributor.getByLabel("Or enter your own amount");
+  await expect(ownAmount).toHaveValue("20000");
 
   // Typing over it is the point of an open collection.
-  await contributor.getByLabel("How much would you like to contribute?").fill("7500");
+  await ownAmount.fill("7500");
   await contributor.getByLabel("Full name").fill("Ada Obi");
   await contributor.getByLabel("Email address").fill("contributor@example.test");
   await contributor.getByLabel("Phone number").fill("+2348011112222");
@@ -156,11 +154,19 @@ test("a fundraiser suggests amounts, and a contributor can still choose their ow
   // charged until the contributor presses Pay.
   await expectPaymentReview(contributor, { contributorName: "Ada Obi", contribution: "₦7,500" });
 
-  // Below the minimum is refused by the server, not by the browser.
+  // Below the minimum: the browser says so before anything is sent...
   await contributor.getByRole("button", { name: "Edit", exact: true }).click();
-  await contributor.getByLabel("How much would you like to contribute?").fill("100");
+  await ownAmount.fill("100");
+  await contributor.getByRole("button", { name: "Continue" }).click();
+  await expect(contributor.getByText("The smallest amount is ₦1,000.").first()).toBeVisible();
+
+  // ...and the server refuses it whatever the browser sends: a valid amount
+  // is typed, then rewritten to ₦100 on the wire.
+  await ownAmount.fill("7500");
+  const forged = await forgeFieldOnTheWire(contributor, "amount", "7500", "100");
   await contributor.getByRole("button", { name: "Continue" }).click();
   await expect(contributor.getByText(/below the smallest contribution/i)).toBeVisible();
+  expect(forged(), "the below-minimum amount must actually have reached the server").toBe(true);
 
   await anonymous.close();
 });
@@ -183,13 +189,13 @@ test("an item collection prices an order by the item chosen and how many", async
       // Two items, deliberately priced far apart, and the cheaper one capped —
       // a quantity multiplies a price, so it is part of the money path.
       items: async (p) => {
-        await p.getByLabel("Item").first().fill("Blue");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Blue");
         await p.getByLabel("Price").first().fill("35000");
         await p.getByLabel("How many are available").first().fill("40");
         await p.getByLabel("Most one person may take").first().fill("2");
 
         await p.getByRole("button", { name: "Add another item" }).click();
-        await p.getByLabel("Item").nth(1).fill("Gold");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(1).fill("Gold");
         await p.getByLabel("Price").nth(1).fill("50000");
       },
       fees: async (p) => {
@@ -220,8 +226,10 @@ test("an item collection prices an order by the item chosen and how many", async
   await contributor.waitForLoadState("networkidle");
 
   // An order is a basket: one line here, several in the next assertion.
-  await contributor.getByRole("checkbox").nth(1).check(); // Gold, ₦50,000
-  await contributor.getByLabel("How many Gold?").fill("3");
+  await contributor.getByRole("button", { name: "Add to order Gold" }).click(); // ₦50,000
+  await contributor.getByRole("button", { name: "One more Gold" }).click();
+  await contributor.getByRole("button", { name: "One more Gold" }).click();
+  await expect(contributor.getByRole("status", { name: "3 Gold" })).toBeVisible();
   await contributor.getByLabel("Full name").fill("Ada Obi");
   await contributor.getByLabel("Email address").fill("contributor@example.test");
   await contributor.getByLabel("Phone number").fill("+2348011112222");
@@ -233,8 +241,9 @@ test("an item collection prices an order by the item chosen and how many", async
   // §6: several different items in one order, totalled by the server from its
   // own prices — 2 × ₦35,000 + 3 × ₦50,000.
   await contributor.getByRole("button", { name: "Edit", exact: true }).click();
-  await contributor.getByRole("checkbox").first().check(); // Blue, ₦35,000, at most 2
-  await contributor.getByLabel("How many Blue?").fill("2");
+  await contributor.getByRole("button", { name: "Add to order Blue" }).click(); // ₦35,000, at most 2
+  await contributor.getByRole("button", { name: "One more Blue" }).click();
+  await expect(contributor.getByRole("status", { name: "2 Blue" })).toBeVisible();
   await contributor.getByRole("button", { name: "Continue" }).click();
 
   await expect(contributor.getByText("2 × Blue")).toBeVisible();
@@ -243,10 +252,13 @@ test("an item collection prices an order by the item chosen and how many", async
 
   // The per-order limit is the database's, and it is enforced whatever the
   // browser shows.
+  // The stepper stops at 2; the order is rewritten to 5 on the wire.
   await contributor.getByRole("button", { name: "Edit", exact: true }).click();
-  await contributor.getByLabel("How many Blue?").fill("5");
+  await expect(contributor.getByRole("button", { name: "One more Blue" })).toBeDisabled();
+  const forged = await forgeQuantityOnTheWire(contributor, 2, 5);
   await contributor.getByRole("button", { name: "Continue" }).click();
   await expect(contributor.getByText(/at most 2 of "Blue" in one order/i)).toBeVisible();
+  expect(forged(), "the over-limit order must actually have reached the server").toBe(true);
 
   await anonymous.close();
 });
@@ -308,7 +320,13 @@ test("a ticketed event carries its date and venue, and the venue can still chang
   await anonymous.close();
 });
 
-test("a recurring charge owes per period, and no period opens by itself", async ({ page }) => {
+/** The first day of a month relative to this one, as Lagos sees the date, e.g. "2026-11-01". */
+function lagosMonthStart(offset: number): string {
+  const lagos = new Date(Date.now() + 60 * 60 * 1000);
+  return new Date(Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
+}
+
+test("a recurring charge opens its due periods on publish, and owes per period", async ({ page }) => {
   await signInAsNewUser(page, "e2e-types");
   await createCommunity(page, `E2E Recurring ${Date.now()}`);
 
@@ -324,6 +342,7 @@ test("a recurring charge owes per period, and no period opens by itself", async 
   await openWizard(page);
 
   // §20/§21: a plan is asked how often it charges, and never when it closes.
+  // It starts last month, so publishing opens two periods at once.
   await walkWizard(page, {
     flowKey: "recurring",
     intent: /^Recurring/,
@@ -335,12 +354,13 @@ test("a recurring charge owes per period, and no period opens by itself", async 
         await p.getByLabel("Amount per period").fill("25000");
       },
       schedule: async (p) => {
-        await p.getByLabel("How often").selectOption("monthly");
-        await p.getByLabel("First period starts").fill("2026-10-01");
+        await p.getByLabel("How often do members pay?").selectOption("m1");
+        await p.getByLabel("First period starts").fill(lagosMonthStart(-1));
+        await expect(p.getByText(/This plan starts in the past\. When you publish, 2 periods open at once/)).toBeVisible();
       },
       review: async (p) => {
         await expect(p.getByText("No closing date — a plan that repeats does not close")).toBeVisible();
-        await expect(p.getByText(/you open each period yourself/i)).toBeVisible();
+        await expect(p.getByText(/opens by itself on its start date/i)).toBeVisible();
       },
     },
   });
@@ -350,31 +370,23 @@ test("a recurring charge owes per period, and no period opens by itself", async 
 
   await publish(page);
 
-  // Nothing is owed yet: publishing a recurring charge opens no period, and an
-  // open period is what an obligation belongs to (§38).
-  await openRoll(page);
-  await expect(page.getByText(/no period is open/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add members" })).toBeDisabled();
+  // Publishing caught the plan up: last month and this month are open, and the
+  // one member is asked ₦25,000 for each — no worker pass needed (20261203100200).
+  await openPeopleView(page, "Members", "Periods");
+  const period = page.getByRole("combobox", { name: "Period" });
+  await expect(period).toBeVisible();
+  await expect(period.locator("option", { hasText: "Current" })).toHaveCount(1);
+  await expect(period.locator("option", { hasText: "Past" })).toHaveCount(1);
+  await expect(page.getByText("Chidi Eze")).toBeVisible();
+  await expect(page.getByText("₦25,000.00").first()).toBeVisible();
 
+  // The next period is a separate debt, opened early by hand.
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Open the next period" }).click();
-  await expect(page.getByText("Opened 2026-10.")).toBeVisible();
+  await page.getByRole("button", { name: "Open the next period early" }).click();
+  await expect(page.getByText("The next period is open.")).toBeVisible();
 
-  await openRoll(page);
-  await expect(page.getByText("You are working on")).toBeVisible();
-  await page.getByRole("button", { name: /Add 1 obligation for 2026-10/ }).click();
-
-  await expect(page.getByRole("cell", { name: "₦25,000" })).toBeVisible();
-  await expect(page.getByText("1 expected")).toBeVisible();
-
-  // The second period is a separate debt, not a repeat of the first.
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Open the next period" }).click();
-  await expect(page.getByText("Opened 2026-11.")).toBeVisible();
-
-  await openRoll(page);
-  await page.getByRole("button", { name: /Add 1 obligation for 2026-11/ }).click();
-  await expect(page.getByText("2 expected")).toBeVisible();
+  await openPeopleView(page, "Members", "Periods");
+  await expect(period.locator("option:not(:has-text('not open yet'))")).toHaveCount(3);
 });
 
 test("a flyer can be uploaded during creation, shown on the public page, and removed", async ({ page, browser }) => {
@@ -413,14 +425,14 @@ test("a flyer can be uploaded during creation, shown on the public page, and rem
         });
       },
       review: async (p) => {
-        await expect(p.locator("img[src*='collection-covers']")).toBeVisible();
+        await expect(p.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toBeVisible();
       },
     },
   });
 
   await expect(page).toHaveURL(/\/collections\/harvest-offering-2026/, { timeout: 45_000 });
   await page.waitForLoadState("networkidle");
-  await expect(page.locator("img[src*='collection-covers']")).toBeVisible();
+  await expect(page.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toBeVisible();
 
   await publish(page);
 
@@ -428,7 +440,7 @@ test("a flyer can be uploaded during creation, shown on the public page, and rem
   const contributor = await anonymous.newPage();
   await contributor.goto(`/${communitySlug}/harvest-offering-2026`);
   await contributor.waitForLoadState("networkidle");
-  await expect(contributor.locator("img[src*='collection-covers']")).toBeVisible();
+  await expect(contributor.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toBeVisible();
 
   // Removing clears the row first, so the page never points at an object that
   // is already gone.
@@ -438,7 +450,7 @@ test("a flyer can be uploaded during creation, shown on the public page, and rem
 
   await contributor.reload();
   await contributor.waitForLoadState("networkidle");
-  await expect(contributor.locator("img[src*='collection-covers']")).toHaveCount(0);
+  await expect(contributor.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toHaveCount(0);
 
   await anonymous.close();
 });
@@ -473,7 +485,7 @@ test("a file that is not an image is refused before it reaches storage", async (
 
   await expect(page).toHaveURL(/\/collections\/building-fund-2026/, { timeout: 45_000 });
   await page.waitForLoadState("networkidle");
-  await expect(page.locator("img[src*='collection-covers']")).toHaveCount(0);
+  await expect(page.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toHaveCount(0);
 });
 
 test("an item's own image uploads, shows on the public page, and can be replaced", async ({ page, browser }) => {
@@ -493,7 +505,7 @@ test("an item's own image uploads, shows on the public page, and can be replaced
         await p.getByLabel("What is this catalogue called?").fill("Snack Pack 2026");
       },
       items: async (p) => {
-        await p.getByLabel("Item").first().fill("Jollof Rice");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Jollof Rice");
         await p.getByLabel("Price").first().fill("3000");
       },
     },
@@ -503,7 +515,7 @@ test("an item's own image uploads, shows on the public page, and can be replaced
   await page.waitForLoadState("networkidle");
 
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByLabel("Photo").setInputFiles({ name: "jollof.png", mimeType: "image/png", buffer: TINY_PNG });
+  await page.getByLabel("Photo", { exact: true }).setInputFiles({ name: "jollof.png", mimeType: "image/png", buffer: TINY_PNG });
   // Wait for the upload to finish, not for a preview to appear: the preview
   // is a local object URL set the instant the file is chosen, so saving on
   // sight of it saved an item that had no uploaded image yet.
@@ -518,7 +530,7 @@ test("an item's own image uploads, shows on the public page, and can be replaced
   const contributor = await anonymous.newPage();
   await contributor.goto(`/${communitySlug}/snack-pack-2026`);
   await contributor.waitForLoadState("networkidle");
-  await expect(contributor.locator("img[src*='collection-covers/']").first()).toBeVisible();
+  await expect(contributor.locator("img[src*='collection-covers/']:not([aria-hidden='true'])").first()).toBeVisible();
 
   await anonymous.close();
 });
@@ -550,9 +562,9 @@ test("three items carry three different images through edit, remove and a reload
 
         for (const [index, [name, price, colour]] of rows.entries()) {
           if (index > 0) await p.getByRole("button", { name: "Add another item" }).click();
-          await p.getByLabel("Item").nth(index).fill(name);
+          await p.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(index).fill(name);
           await p.getByLabel("Price").nth(index).fill(price);
-          await p.getByLabel("Photo").nth(index).setInputFiles({
+          await p.getByLabel("Photo", { exact: true }).nth(index).setInputFiles({
             name: `${colour}.png`,
             mimeType: "image/png",
             buffer: PNGS[colour],
@@ -566,13 +578,13 @@ test("three items carry three different images through edit, remove and a reload
         }
 
         // Three uploads, three distinct stored objects.
-        const sources = await p.locator("img[src*='collection-covers']").evaluateAll((nodes) =>
+        const sources = await p.locator("img[src*='collection-covers']:not([aria-hidden='true'])").evaluateAll((nodes) =>
           nodes.map((node) => (node as HTMLImageElement).src),
         );
         expect(new Set(sources).size).toBe(3);
 
         // Replace the middle one, then remove the last one.
-        await p.getByLabel("Photo").nth(1).setInputFiles({
+        await p.getByLabel("Photo", { exact: true }).nth(1).setInputFiles({
           name: "cap-v2.png",
           mimeType: "image/png",
           buffer: PNGS.red,
@@ -593,11 +605,11 @@ test("three items carry three different images through edit, remove and a reload
   await page.getByRole("button", { name: "Back" }).click();
 
   await expect(page.getByRole("heading", { name: "What is in the catalogue?" })).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByLabel("Item").first()).toHaveValue("Polo shirt");
-  await expect(page.getByLabel("Item").nth(2)).toHaveValue("Tote bag");
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).first()).toHaveValue("Polo shirt");
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(2)).toHaveValue("Tote bag");
 
   // Two images survived; the removed one did not come back.
-  await expect(page.locator("img[src*='collection-covers']")).toHaveCount(2);
+  await expect(page.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Add image" })).toHaveCount(1);
 });
 
@@ -648,10 +660,11 @@ test("a ticket buyer can take more than one type, and name an attendee per ticke
   await expect(contributor.getByRole("group", { name: "Which tickets?" })).toBeVisible();
 
   // VIP × 2
-  await contributor.getByRole("checkbox").nth(1).check();
-  await contributor.getByLabel("How many VIP?").fill("2");
+  await contributor.getByRole("button", { name: "Add VIP" }).click();
+  await contributor.getByRole("button", { name: "One more VIP" }).click();
+  await expect(contributor.getByRole("status", { name: "2 VIP" })).toBeVisible();
   // Regular × 1
-  await contributor.getByRole("checkbox").nth(0).check();
+  await contributor.getByRole("button", { name: "Add Regular" }).click();
 
   // The form asks for exactly three names, each labelled by the ticket it
   // belongs to rather than by its position in an undifferentiated list —
@@ -740,7 +753,7 @@ test("an oversized item image is refused before it reaches storage", async ({ pa
         await p.getByLabel("What is this catalogue called?").fill("Bake Sale 2026");
       },
       items: async (p) => {
-        await p.getByLabel("Item").first().fill("Cake");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Cake");
         await p.getByLabel("Price").first().fill("4000");
       },
     },
@@ -752,7 +765,7 @@ test("an oversized item image is refused before it reaches storage", async ({ pa
 
   // 6 MB of PNG-shaped bytes: over the 5 MB ceiling, refused in the browser
   // before any of it is posted, and the page keeps working.
-  await page.getByLabel("Photo").setInputFiles({
+  await page.getByLabel("Photo", { exact: true }).setInputFiles({
     name: "huge.png",
     mimeType: "image/png",
     buffer: Buffer.alloc(6 * 1024 * 1024, 1),
@@ -760,7 +773,7 @@ test("an oversized item image is refused before it reaches storage", async ({ pa
   await expect(page.getByText("That image is larger than 5 MB.")).toBeVisible();
 
   // And a file that is not an image at all.
-  await page.getByLabel("Photo").setInputFiles({
+  await page.getByLabel("Photo", { exact: true }).setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("not an image"),
@@ -798,7 +811,7 @@ test("the public page works at phone width", async ({ page, browser }) => {
   await contributor.waitForLoadState("networkidle");
 
   await expect(contributor.getByRole("heading", { name: "Mobile Offering 2026" })).toBeVisible();
-  await expect(contributor.getByLabel("How much would you like to contribute?")).toBeVisible();
+  await expect(amountField(contributor)).toBeVisible();
 
   // Nothing overflows the viewport sideways — a horizontal scrollbar on a
   // contribution page is the difference between paying and giving up.
@@ -807,7 +820,7 @@ test("the public page works at phone width", async ({ page, browser }) => {
   );
   expect(overflow).toBeLessThanOrEqual(1);
 
-  await contributor.getByLabel("How much would you like to contribute?").fill("2500");
+  await amountField(contributor).fill("2500");
   await contributor.getByLabel("Full name").fill("Ada Obi");
   await contributor.getByLabel("Email address").fill("contributor@example.test");
   await contributor.getByLabel("Phone number").fill("+2348011112222");
@@ -835,10 +848,10 @@ test("a half-finished collection survives leaving the browser, and resumes where
         await p.getByLabel("What is this catalogue called?").fill("Resumed Catalog 2026");
       },
       items: async (p) => {
-        await p.getByLabel("Item").first().fill("Jollof");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Jollof");
         await p.getByLabel("Price").first().fill("3000");
         await p.getByRole("button", { name: "Add another item" }).click();
-        await p.getByLabel("Item").nth(1).fill("Chicken");
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(1).fill("Chicken");
         await p.getByLabel("Price").nth(1).fill("2000");
       },
     },
@@ -859,19 +872,19 @@ test("a half-finished collection survives leaving the browser, and resumes where
 
   // Both items survived, with their prices.
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByLabel("Item").first()).toHaveValue("Jollof");
-  await expect(page.getByLabel("Item").nth(1)).toHaveValue("Chicken");
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).first()).toHaveValue("Jollof");
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).nth(1)).toHaveValue("Chicken");
   await expect(page.getByLabel("Price").first()).toHaveValue("3,000");
 
   // Editing an item twice must not leave two of it: ids are stable across saves.
-  await page.getByLabel("Item").first().fill("Jollof Rice");
+  await page.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Jollof Rice");
   await page.getByRole("button", { name: "Save items" }).click();
   await expect(page.getByText("Items saved.")).toBeVisible();
   await page.reload();
   await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByLabel("Item")).toHaveCount(2);
-  await expect(page.getByLabel("Item").first()).toHaveValue("Jollof Rice");
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ })).toHaveCount(2);
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).first()).toHaveValue("Jollof Rice");
 });
 
 test("an event's door: find a guest, check them in, check them out", async ({ page }) => {

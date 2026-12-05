@@ -14,22 +14,31 @@ import { describe, it } from "node:test";
 import { createFakePaymentProvider, type FakeScenario } from "@kolekto/adapters";
 import type { PaymentDb } from "@kolekto/db";
 
-import { sweepPaymentAttempts } from "../src/sweep.ts";
+import { reconcileBlockingAttempts } from "../src/retry.ts";
+import { reconcilePaymentAttempt, sweepPaymentAttempts } from "../src/sweep.ts";
 
 interface Due {
   attempt_id: string;
   reference: string;
   status: "created" | "initialized" | "captured";
+  past_hold: boolean;
   past_check_window: boolean;
+  cycle_key?: string | null;
+  hold_expires_at?: Date;
 }
 
 /** A PaymentDb whose only "SQL" is recognising which payment function was called. */
 function scriptedDb(due: Due[], options: { failExpireFor?: string } = {}) {
   const calls: string[] = [];
+  const claims: string[] = [];
   const db: PaymentDb = async (fn) => {
     const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = strings.join("?");
-      if (text.includes("from public.payment_attempts a")) return Promise.resolve(due);
+      if (text.includes("app.claim_payment_attempts_for_reconciliation")) {
+        claims.push(`${String(values[0])}:${String(values[1])}`);
+        return Promise.resolve(due);
+      }
+      if (text.includes("app.live_payment_attempts_for_member")) return Promise.resolve(due);
       if (text.includes("app.expire_payment_attempt")) {
         calls.push(`expire:${String(values[0])}`);
         if (values[0] === options.failExpireFor) return Promise.reject(new Error("PAYMENT_ATTEMPT_STILL_HELD: raced"));
@@ -49,13 +58,14 @@ function scriptedDb(due: Due[], options: { failExpireFor?: string } = {}) {
     };
     return fn(tx as never);
   };
-  return { db, calls };
+  return { db, calls, claims };
 }
 
-const due = (reference: string, status: Due["status"], pastWindow = false): Due => ({
+const due = (reference: string, status: Due["status"], pastWindow = false, pastHold = true): Due => ({
   attempt_id: `id-${reference}`,
   reference,
   status,
+  past_hold: pastHold,
   past_check_window: pastWindow,
 });
 
@@ -81,14 +91,14 @@ describe("sweepPaymentAttempts", () => {
   it("expires a payment still pending after the check window", async () => {
     const { db, calls } = scriptedDb([due("R1", "initialized", true)]);
     const report = await sweepPaymentAttempts({ db, provider: provider({ R1: "pending" }) });
-    assert.deepEqual(report.outcomes, [{ reference: "R1", outcome: "expired" }]);
+    assert.deepEqual(report.outcomes, [{ reference: "R1", outcome: "expired", pastCheckWindow: true }]);
     assert.deepEqual(calls, ["expire:id-R1"]);
   });
 
   it("does nothing when the provider does not answer (D-27: timeout is not failure)", async () => {
     const { db, calls } = scriptedDb([due("R1", "created", true)]);
     const report = await sweepPaymentAttempts({ db, provider: provider({ R1: "verify_timeout" }) });
-    assert.deepEqual(report.outcomes, [{ reference: "R1", outcome: "provider_unavailable" }]);
+    assert.deepEqual(report.outcomes, [{ reference: "R1", outcome: "provider_unavailable", pastCheckWindow: true }]);
     assert.deepEqual(calls, []);
   });
 
@@ -123,5 +133,100 @@ describe("sweepPaymentAttempts", () => {
       { reference: "R2", outcome: "expired" },
     ]);
     assert.deepEqual(calls, ["expire:id-R1", "expire:id-R2"]);
+  });
+
+  it("claims through the database with this provider and the limit (20261204100000)", async () => {
+    const { db, claims } = scriptedDb([]);
+    const report = await sweepPaymentAttempts({ db, provider: provider({}) }, { limit: 7 });
+    assert.equal(report.examined, 0);
+    assert.deepEqual(claims, ["fake:7"]);
+  });
+
+  it("an abandoned checkout past its hold is recorded failed, which releases the lock", async () => {
+    const { db, calls } = scriptedDb([due("R1", "initialized")]);
+    const report = await sweepPaymentAttempts({ db, provider: provider({ R1: "abandoned" }) });
+    assert.deepEqual(report.outcomes, [{ reference: "R1", outcome: "failed" }]);
+    assert.deepEqual(calls, ["record:R1:abandoned"]);
+  });
+
+  it("a delayed success after the browser closed is captured once, never twice", async () => {
+    const { db, calls } = scriptedDb([due("R1", "initialized")]);
+    const fake = provider({ R1: "success" });
+    await sweepPaymentAttempts({ db, provider: fake });
+    assert.deepEqual(calls, ["record:R1:succeeded", "capture:id-R1"]);
+  });
+});
+
+describe("reconcilePaymentAttempt — inside the hold", () => {
+  it("never expires an attempt the provider has not heard of while its hold runs", async () => {
+    const { db, calls } = scriptedDb([]);
+    const result = await reconcilePaymentAttempt({ db, provider: provider({ R1: "not_found" }) }, due("R1", "created", false, false));
+    assert.deepEqual(result, { outcome: "still_pending" });
+    assert.deepEqual(calls, []);
+  });
+
+  it("keeps a pending payment inside its hold", async () => {
+    const { db, calls } = scriptedDb([]);
+    const result = await reconcilePaymentAttempt({ db, provider: provider({ R1: "pending" }) }, due("R1", "initialized", false, false));
+    assert.deepEqual(result, { outcome: "still_pending" });
+    assert.deepEqual(calls, []);
+  });
+
+  it("does nothing when the provider does not answer, whatever the hold", async () => {
+    const { db, calls } = scriptedDb([]);
+    const result = await reconcilePaymentAttempt({ db, provider: provider({ R1: "verify_timeout" }) }, due("R1", "initialized", false, false));
+    assert.deepEqual(result, { outcome: "provider_unavailable" });
+    assert.deepEqual(calls, []);
+  });
+});
+
+describe("reconcileBlockingAttempts (checkout retry, 20261204100000)", () => {
+  const live = (reference: string, cycleKey: string | null, pastHold: boolean): Due => ({
+    ...due(reference, "initialized", false, pastHold),
+    cycle_key: cycleKey,
+    hold_expires_at: new Date("2026-12-02T10:30:00Z"),
+  });
+
+  it("releases an abandoned checkout past its hold so the member can pay again", async () => {
+    const { db, calls } = scriptedDb([live("R1", null, true)]);
+    const report = await reconcileBlockingAttempts({ db, provider: provider({ R1: "abandoned" }) }, { collectionId: "c", memberId: "m", cycleKey: null });
+    assert.equal(report.released, true);
+    assert.equal(report.paid, false);
+    assert.equal(report.stillHeld, 0);
+    assert.deepEqual(calls, ["record:R1:abandoned"]);
+  });
+
+  it("reports a payment that actually succeeded as paid — no second checkout", async () => {
+    const { db, calls } = scriptedDb([live("R1", null, false)]);
+    const report = await reconcileBlockingAttempts({ db, provider: provider({ R1: "success" }) }, { collectionId: "c", memberId: "m", cycleKey: null });
+    assert.equal(report.paid, true);
+    assert.equal(report.released, false);
+    assert.deepEqual(calls, ["record:R1:succeeded", "capture:id-R1"]);
+  });
+
+  it("keeps a checkout still inside its hold and says when the hold ends", async () => {
+    const { db, calls } = scriptedDb([live("R1", null, false)]);
+    const report = await reconcileBlockingAttempts({ db, provider: provider({ R1: "pending" }) }, { collectionId: "c", memberId: "m", cycleKey: null });
+    assert.equal(report.stillHeld, 1);
+    assert.equal(report.released, false);
+    assert.equal(report.heldUntil?.toISOString(), "2026-12-02T10:30:00.000Z");
+    assert.deepEqual(calls, []);
+  });
+
+  it("keeps the lock when Paystack cannot be reached (timeout is not failure)", async () => {
+    const { db, calls } = scriptedDb([live("R1", null, true)]);
+    const report = await reconcileBlockingAttempts({ db, provider: provider({ R1: "verify_timeout" }) }, { collectionId: "c", memberId: "m", cycleKey: null });
+    assert.equal(report.stillHeld, 1);
+    assert.equal(report.released, false);
+    assert.deepEqual(calls, []);
+  });
+
+  it("with a period chosen, only that period's attempts are touched", async () => {
+    const { db, calls } = scriptedDb([live("R1", "2026-10", true), live("R2", "2026-11", true)]);
+    const fake = provider({ R1: "abandoned", R2: "abandoned" });
+    const report = await reconcileBlockingAttempts({ db, provider: fake }, { collectionId: "c", memberId: "m", cycleKey: "2026-11" });
+    assert.equal(report.examined, 1);
+    assert.deepEqual(calls, ["record:R2:abandoned"]);
+    assert.deepEqual(fake.verifyCalls, ["R2"]);
   });
 });

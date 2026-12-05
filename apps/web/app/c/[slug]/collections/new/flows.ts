@@ -397,7 +397,7 @@ export const FLOWS: readonly Flow[] = [
         sections: ["goal", "fees"],
         label: "Goal",
         heading: "What are you working toward?",
-        hint: "A target gives people something to get behind. Suggested amounts make giving one tap.",
+        hint: "A target gives people something to get behind. Supporters get one-tap amounts automatically.",
       },
       { kind: "whoWhen", sections: ["audience", "timing"], label: "Who can give", heading: "Who can donate?" },
       EXTRAS_STEP,
@@ -430,7 +430,10 @@ export const FLOWS: readonly Flow[] = [
       },
       // No dates: a plan that repeats does not close (§21).
       { kind: "whoWhen", sections: ["audience"], label: "Who's included", heading: "Who is expected to pay?" },
-      EXTRAS_STEP,
+      // No Extras step (20261202100000): a recurring plan asks no extra
+      // questions and issues no contributor references at creation. A draft
+      // saved before this keeps whatever it already had — the wizard only
+      // writes the sections its steps ask — and Settings can still change them.
       { kind: "review", sections: ["review"], label: "Review", heading: "Check the plan" },
     ],
   },

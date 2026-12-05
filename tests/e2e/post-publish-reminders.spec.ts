@@ -66,7 +66,7 @@ test("an organiser can send a reminder on an already-published collection, twice
     fill: {
       basics: async (p) => {
         await p.getByLabel("What is this collection called?").fill("Reminder Dues");
-        await p.getByLabel("What is it for?").fill("A reminder-dues collection for e2e coverage.");
+        await p.getByRole("textbox", { name: "What is it for?" }).fill("A reminder-dues collection for e2e coverage.");
       },
       amount: async (p) => {
         await p.getByLabel("Amount each person pays").fill("5000");

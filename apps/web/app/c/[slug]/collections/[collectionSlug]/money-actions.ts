@@ -10,6 +10,7 @@ import {
   type WithdrawalStage,
   getCollectionReconciliation,
   getCollectionSettlementSummary,
+  getCommunityNoticeStatus,
   getPaymentReminderSummary,
   listCollectionLedger,
   listCollectionPaymentActivity,
@@ -17,7 +18,9 @@ import {
   type ActivityEligibility,
   type ActivityFilter,
   type ActivityPaymentStatus,
+  listPaymentReminderRecentBatches,
   listPaymentReminderRoster,
+  type PaymentReminderBatchOutcome,
   requestWithdrawal,
   sendPaymentReminders,
   type ReminderBlockedReason,
@@ -62,7 +65,7 @@ async function resolve(slug: string, collectionSlug: string) {
     .eq("slug", collectionSlug)
     .maybeSingle();
   if (!collection) return { error: "That collection could not be found" as const };
-  return { collectionId: collection.id as string };
+  return { collectionId: collection.id as string, communityId: community.id as string };
 }
 
 /** A sentence the organiser can act on, for each refusal the database can give. */
@@ -573,6 +576,8 @@ export interface ReminderSummaryView {
   remindableNowCount: number;
   remindersSent: number;
   lastSentAt: string | null;
+  /** Reminder emails go out only once the community confirmed its member notice. Null when this officer cannot read it. */
+  emailNoticeAttested: boolean | null;
 }
 
 export interface ReminderRowView {
@@ -597,7 +602,7 @@ export async function loadRemindersAction(
   if ("error" in resolved) return { error: resolved.error };
   try {
     const caller = await requireCallerContext();
-    const [s, page] = await Promise.all([
+    const [s, page, notice] = await Promise.all([
       getPaymentReminderSummary(caller, resolved.collectionId),
       listPaymentReminderRoster(caller, {
         collectionId: resolved.collectionId,
@@ -606,6 +611,7 @@ export async function loadRemindersAction(
         limit: REMINDER_PAGE_SIZE,
         offset: Math.max(0, Math.floor(input.offset)),
       }),
+      getCommunityNoticeStatus(caller, resolved.communityId).catch(() => null),
     ]);
     return {
       summary: {
@@ -621,6 +627,7 @@ export async function loadRemindersAction(
         remindableNowCount: s.remindableNowCount,
         remindersSent: s.remindersSent,
         lastSentAt: s.lastSentAt,
+        emailNoticeAttested: notice ? notice.attested : null,
       },
       rows: page.rows.map((r) => ({
         memberId: r.memberId,
@@ -665,5 +672,23 @@ export async function sendRemindersAction(
     };
   } catch (error) {
     return { error: messageFor(error, "The reminders could not be sent.") };
+  }
+}
+
+/**
+ * What happened to the latest reminder batches (20261204100100): the outcome
+ * of each member's reminder now, and whether reminder email can go out at
+ * all. Shared by the one-time Reminders tab and the recurring Periods view.
+ */
+export async function loadReminderBatchesAction(
+  slug: string,
+  collectionSlug: string,
+): Promise<{ error?: string; batches?: PaymentReminderBatchOutcome[] }> {
+  const resolved = await resolve(slug, collectionSlug);
+  if ("error" in resolved) return { error: resolved.error };
+  try {
+    return { batches: await listPaymentReminderRecentBatches(await requireCallerContext(), resolved.collectionId, 3) };
+  } catch (error) {
+    return { error: messageFor(error, "Reminder results could not be loaded.") };
   }
 }

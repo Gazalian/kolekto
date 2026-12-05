@@ -138,6 +138,44 @@ export function closesAt(closesOn: CalendarDate | null): Date | null {
   return new Date(Date.UTC(next.year, next.month - 1, next.day - 1, 23, 0, 0, 0));
 }
 
+/** Whether `value` is a real YYYY-MM-DD calendar date. */
+export function isCalendarDate(value: string): boolean {
+  try {
+    parseIsoDate(value, "value");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The instant a collection's opening date is stored as: 00:00 Africa/Lagos on
+ * that date. `app.collection_window_state` reads the Lagos date back from it,
+ * so the stored instant and the date the host chose cannot drift apart
+ * whatever zone the server or database session runs in.
+ */
+export function openingInstant(opensOn: CalendarDate): Date {
+  const date = parseIsoDate(opensOn, "opensOn");
+  // 00:00 Lagos (UTC+1, no DST — A-1) is 23:00 UTC the previous day.
+  return new Date(Date.UTC(date.year, date.month - 1, date.day - 1, 23, 0, 0, 0));
+}
+
+/**
+ * The instant a collection's closing date is stored as: the last second of
+ * that day in Lagos (23:59:59). Its Lagos date is the closing date, which is
+ * what the window reads; and it is strictly after `openingInstant` of the
+ * same day, which the table's `deadline_at > starts_at` CHECK needs for a
+ * one-day window (D-29 allows same-day open and close).
+ */
+export function closingInstant(closesOn: CalendarDate): Date {
+  return new Date(closesAt(closesOn)!.getTime() - 1000);
+}
+
+/** The Lagos calendar date of an instant, as YYYY-MM-DD. What a date input shows for a stored timestamp. */
+export function lagosCalendarDate(at: Date): CalendarDate {
+  return formatLagosDate(lagosDateOf(at));
+}
+
 function parseIsoDate(value: string, field: string): LagosDate {
   const match = ISO_DATE.exec(value);
   if (!match) {

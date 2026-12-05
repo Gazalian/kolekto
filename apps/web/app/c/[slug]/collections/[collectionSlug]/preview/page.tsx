@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
+import { getPublicCollectionProgress, getRecurringOpenedPeriodDates } from "@kolekto/db";
 import { CollectionView } from "../../../../../[communitySlug]/[collectionSlug]/CollectionView.tsx";
 import { PreviewFrame } from "./PreviewFrame.tsx";
+import { requireCallerContext } from "../../../../../../lib/caller.ts";
 import { getCommunityAccess, hasPermission } from "../../../../../../lib/permissions.ts";
 import { createClient } from "../../../../../../lib/supabase/server.ts";
 
@@ -52,11 +54,24 @@ export default async function CollectionPreviewPage({
   const access = await getCommunityAccess(community.id);
   if (!hasPermission(access, "collection.draft")) notFound();
 
-const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }] = await Promise.all([
+  const isFundraiser = collection.category === "fundraiser";
+  const isRecurring = collection.schedule === "recurring";
+  const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }, { data: images }, progress, opened] = await Promise.all([
     supabase.from("collection_tiers").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_items").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_fields").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_recurrences").select("*").eq("collection_id", collection.id).maybeSingle(),
+    isFundraiser
+      ? supabase.from("collection_images").select("url").eq("collection_id", collection.id).order("sort_order")
+      : Promise.resolve({ data: [] as { url: string }[] }),
+    // Published fundraisers show their real progress; a draft shows the goal at zero.
+    isFundraiser && collection.status !== "draft" ? getPublicCollectionProgress(collection.id) : Promise.resolve(null),
+    // The same opened-period dates the public page names (one SQL definition),
+    // so an edited plan never changes an opened period's due date here either.
+    // A draft has no opened periods: the plan decides, as on the public page.
+    isRecurring
+      ? requireCallerContext().then((caller) => getRecurringOpenedPeriodDates(caller, collection.id))
+      : Promise.resolve({ nextOpenDueOn: null, lastOpenedOn: null }),
   ]);
 
   const kobo = (value: number | null): string | null => (value === null ? null : String(value));
@@ -65,6 +80,18 @@ const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }]
     <PreviewFrame hostHref={`/c/${slug}/collections/${collectionSlug}`} isDraft={collection.status === "draft"}>
       <CollectionView
         mode="preview"
+        gallery={(images ?? []).map((image: { url: string }) => image.url)}
+        allowAnonymous={Boolean(collection.allow_anonymous)}
+        progress={
+          progress
+            ? {
+                raisedKobo: progress.raised_kobo,
+                contributionCount: progress.contribution_count,
+                targetKobo: progress.target_kobo,
+                showProgressBar: progress.show_progress_bar,
+              }
+            : null
+        }
         communitySlug={slug}
         collectionSlug={collectionSlug}
         collection={{
@@ -82,6 +109,7 @@ const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }]
           target_amount_kobo: kobo(collection.target_amount_kobo),
           suggested_amounts_kobo: (collection.suggested_amounts_kobo ?? []).map((amount: number) => String(amount)),
           deadline_at: collection.deadline_at,
+          starts_at: collection.starts_at,
           event_starts_at: collection.event_starts_at,
           venue: collection.venue,
           collect_attendee_details: collection.collect_attendee_details,
@@ -90,13 +118,18 @@ const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }]
           story_impact: collection.story_impact,
           // A draft has no contributor-facing status of its own; it previews
           // as the page it will become.
-          status: collection.status === "draft" ? "active" : (collection.status as "active" | "paused" | "closed"),
+          status: collection.status === "draft" ? "active" : (collection.status as "scheduled" | "active" | "paused" | "closed"),
           thank_you_message: collection.thank_you_message,
           community_name: community.name,
           community_verified: community.verification_status,
           recurrence_frequency: recurrence?.frequency ?? null,
           recurrence_interval: recurrence?.interval_count ?? null,
           recurrence_due_after_days: recurrence?.due_after_days ?? null,
+          recurrence_starts_on: recurrence?.starts_on ?? null,
+          recurrence_ends_on: recurrence?.ends_on ?? null,
+          recurrence_period_count: recurrence?.period_count ?? null,
+          recurrence_next_open_due_on: opened.nextOpenDueOn,
+          recurrence_last_opened_on: opened.lastOpenedOn,
         }}
         tiers={(tiers ?? []).map((tier) => ({
           id: tier.id,
