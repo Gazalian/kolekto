@@ -26,8 +26,165 @@
 
 > Updated at the end of every work session. Replace this whole section each time; older detail lives in the sections below.
 
-**Last updated:** 2026-12-04, session 84 (branch separation, commits, pushes and the three stacked PRs). See the
-Session 84 report directly below. The session-83 and session-82 reports and the session-80 summary that follow are kept for history.
+**Last updated:** 2026-12-05, session 86 (security fix synchronised into the stacked PRs #39–#41). See the Session 86 report
+directly below. The session-85 report (cross-spawn, PR #42) and the older reports that follow are kept for history.
+
+### Session 86 — cross-spawn fix propagated to #39, #40, #41 (2026-12-04/05)
+
+Scope (owner-authorised in session 86): merge commits, pushes of the three feature branches, PR updates and this report.
+**No** PR merged, no auto-merge, no deploy, no staging or production access, no remote migration, no Paystack call and no real email.
+
+**#42 verified.**
+- Merged on 2026-12-04 17:00 UTC by the owner. Merge commit `764ac14`, containing `afdaa14`.
+- `origin/main` changed only `package-lock.json` (3 lines), and it resolves `cross-spawn` 7.1.2.
+
+**Synchronisation:** ordinary `--no-ff` merges, no conflicts, no rebase, no force-push.
+
+| Branch | Before | Merge commit (new tip) | Merged in | Pushed (local = remote) |
+|---|---|---|---|---|
+| `feat/frontend-redesign` (#39) | `cef2dbd` | `16a4527` | `origin/main` (`764ac14`) | yes |
+| `feat/collection-creation-fundraiser` (#40) | `bcc55f8` | `0286ad7` | `feat/frontend-redesign` (`16a4527`) | yes |
+| `feat/recurring-and-payment-reliability` (#41) | `2c9631e` | `8f9cb4e`, then this docs commit | `feat/collection-creation-fundraiser` (`0286ad7`) | yes |
+
+- **Why branches 2 and 3 merge their stack parent and not `origin/main` directly:** the parent already contains `origin/main`. Merging `origin/main` into each branch separately would create criss-cross merge bases, and GitHub could then show `main`'s lockfile change inside #40 and #41. This order follows the session-85 plan.
+- **Each merge changed only the `node_modules/cross-spawn` entry of `package-lock.json`** (`7.0.6` → `7.1.2`; `version`, `resolved`, `integrity`). Nothing else changed: no migration, payment, worker or notification file.
+- **PR diffs are byte-identical before and after the sync:** #39 156 files, #40 70 files, #41 112 files. `cross-spawn` appears in none of them, because the change arrives from `main`.
+- **Migration chains:** 159 files on `main`/branch 1, 161 on branch 2 (+2), 172 on branch 3 (+13: `20261130100000` … `20261205100200`, in order). No duplicate versions, and no existing migration changed.
+
+**Local validation per branch tip** (clean `npm ci` in a separate worktree):
+
+| Check | Branch 1 `16a4527` | Branch 2 `0286ad7` | Branch 3 `8f9cb4e` |
+|---|---|---|---|
+| `npm ls cross-spawn --all` / `npm explain` | one copy, 7.1.2, dev, from eslint@9.39.5 | same | same |
+| `npm ls --all` | exit 0 | exit 0 (see note) | exit 0 |
+| `npm audit` | critical 0, high 0, moderate 9 | same | same |
+| GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh | not reported | not reported | not reported |
+| `scripts/security/audit.mjs` | passed | passed | passed |
+| `tsc --build` | clean | clean | clean |
+| lint | 0 errors, 1 warning (`VerifyForm.tsx`) | same | same |
+| invariants | 7/7 | 7/7 | 7/7 |
+| unit tests (web / worker / adapters / config / db / domain / migration / payments / validation) | 571 / 827 / 240 / 75 / 24 / 269 / 38 / 64 / 64 | 619 / 832 / 240 / 75 / 24 / 276 / 38 / 64 / 67 | 658 / 861 / 241 / 75 / 24 / 290 / 38 / 95 / 71 |
+| gitleaks `origin/main..tip` | clean | clean | clean |
+
+All unit counts are identical to session 84.
+
+GHSA-w3gc-668g-rf8f (upstream, fixed in 7.1.1) is covered by 7.1.2 by version only. `npm audit` cannot confirm it until GitHub adds it to its global database.
+
+**Branch 2 note: the first local run was invalid and was repeated.**
+- `npm ci` hit `EPERM` (a Windows file lock) while cleaning up an optional wasm32 package. It left extraneous folders, so `npm ls --all` exited 1.
+- The host then slept during the unit run: one PDF test showed 35,556,877 ms against a 30 s limit, and a vitest worker failed to start. Result: 1 failed and 614 passed out of 615.
+- The lockfile entries for those packages are identical on `main`, before the merge, and after it.
+- A fresh `npm ci` with no cleanup errors gave the results in the table, including 619/619 web tests.
+
+**Not re-run this session, because no feature code changed:**
+- the itest database reset, pgTAP, the worker integration lane, the reliability suite and the payment concurrency verifier;
+- the session-84 results stand;
+- CI re-ran migrations, pgTAP and E2E on every PR.
+
+**GitHub CI after the sync:**
+| PR | Head | invariants | typecheck + unit | migrations + pgTAP | secret + dependency scanning | browser E2E (both shards) |
+|---|---|---|---|---|---|---|
+| #39 | `16a4527` | pass | pass | pass | **pass** | pass |
+| #40 | `0286ad7` | pass | pass | pass | **pass** | pass |
+| #41 | `8f9cb4e` | pass | pass | pass | **pass** | pass |
+
+The inherited `cross-spawn` audit failure is resolved on all three PRs. Every check passed on the first run, so no re-run was needed. This docs commit starts one more run on #41.
+
+**Outstanding**
+- Moderate advisories already on `main`, which do not fail the gate: `esbuild`, `fast-uri` (4), `minimatch` (2).
+- The CI E2E stack-start port clash (54322) can recur (3 times before this session).
+- Lint debt on `main` (`MoneyPanel.tsx`) remains until #39 merges.
+- Carried over: announcement per-recipient status gap; P3 publisher-notice notes; the invalid-OTP onboarding test needs a confirmation-on stack.
+
+**Next:**
+1. Review #39, then merge it.
+2. #40 then shows only its own changes against `main`. Retarget it to `main` if GitHub does not, then merge.
+3. Same for #41.
+4. Separately, plan the approved staging run for the 13 migrations.
+
+**Paste-ready prompt for the next session:**
+
+```
+SESSION 87 — KOLEKTO: STACK MERGE FOLLOW-UP. Read docs/phase-4/payment-integration-status-2026-11-12.md "Latest report"
+(sessions 86, 85, 84). State: #39 (feat/frontend-redesign -> main), #40 (-> feat/frontend-redesign), #41 (->
+feat/collection-creation-fundraiser) are synchronised with main (cross-spawn 7.1.2) and green except as noted above. If the
+owner has merged #39 and/or #40: verify each merge, check GitHub retargeted the next PR to main (retarget by hand if not, and
+inspect its diff), confirm CI on the retargeted PR, and update this report. Do not merge PRs yourself unless explicitly
+authorised. No deploys, staging/production, remote migrations, Paystack or real email.
+```
+
+
+### Session 85 — cross-spawn dependency advisories, security PR #42 (2026-12-04)
+
+Scope (owner-authorised in session 85):
+- a new branch from `origin/main`, the narrow dependency fix, local validation, a commit, a push, and a PR against `main`;
+- **no** merge, no auto-merge, no change to #39/#40/#41, no deploy, staging, production, Paystack or real email.
+
+**Root cause**
+- The audit (`scripts/security/audit.mjs` = `npm audit` failing on high and critical) failed on `cross-spawn@7.0.6`. It is the single copy in the tree: dev-only, required by `eslint@9.39.5` (`^7.0.6`) through `apps/web`'s ESLint tooling.
+- Two advisories were published after `main`'s last green CI (2026-11-27):
+  - GHSA-ghv9-86vm-4v8m, critical: batch-file command injection, `>=7.0.0 <7.1.0`, published 2026-12-01;
+  - GHSA-m6qr-m48x-3xhh, high: backslash argument injection, `>=7.0.4 <7.1.0`, published 2026-12-04.
+- Both are Windows-only: they need `cmd.exe` to run a batch file with arguments an attacker controls.
+- **Exposure was very low.** ESLint calls `cross-spawn` only for `--inspect-config`, `--env-info`, `--init` and `--mcp`, with fixed arguments. `npm run lint` is `eslint .`, and CI runs Linux without ESLint.
+
+**Fix**
+- Branch `fix/cross-spawn-security-audit`, commit `afdaa14`, PR #42.
+- `npm update cross-spawn` resolves to **7.1.2** inside ESLint's existing range. It changes 3 lines of `package-lock.json`, with no `package.json` change and no override.
+- Why not 7.1.0: upstream's GHSA-w3gc-668g-rf8f (high, Windows, fixed in 7.1.1; not yet in GitHub's global database) affects it.
+- Why not 8.0.0: it needs Node 22.13 or later (`.nvmrc` is 22.12.0) and is ESM-only.
+
+**Validation (local; fresh worktree from `origin/main`, clean `npm ci`):**
+
+| Check | Result |
+|---|---|
+| `npm ls cross-spawn` | one copy, `cross-spawn@7.1.2` |
+| `npm ls --all` | exit 0 |
+| `npm audit` | critical 0 and high 0; both GHSA ids gone |
+| `audit.mjs` | passes (fails on `main`) |
+| `tsc --build` | clean |
+| invariants | 7/7 |
+| unit (web / worker / adapters / config / db / domain / migration / payments / validation) | 486 / 825 / 240 / 75 / 24 / 269 / 38 / 64 / 64, all pass |
+| `eslint --env-info` | runs on Windows through `cross-spawn` 7.1.2 |
+| gitleaks | clean |
+
+`npm run lint` reports 1 error already on `main`: `MoneyPanel.tsx:422`, `react-hooks/set-state-in-effect`. With 7.0.6 swapped back in, the same ESLint gives the identical result. CI does not run lint, and #39 fixes it.
+
+**CI on #42:**
+- The "secret and dependency scanning" job **passes**.
+- So do invariants, typecheck and unit, migrations and pgTAP, and E2E shard 2.
+- E2E shard 1 failed at "Start the local stack": `0.0.0.0:54322 address already in use`, the same runner port clash as on #39. Re-running only that job passed. **All #42 checks are now green.**
+
+**#39, #40, #41:** unchanged. Their audit stays red until the fix is in their history.
+- A dry-run `git merge-tree` of `afdaa14` into each branch is clean and resolves `cross-spawn` to 7.1.2.
+- Plan after #42 is merged by an authorised reviewer:
+  1. Merge `main` into `feat/frontend-redesign`.
+  2. Merge `feat/frontend-redesign` into `feat/collection-creation-fundraiser`.
+  3. Merge `feat/collection-creation-fundraiser` into `feat/recurring-and-payment-reliability`.
+  4. Push without force, then confirm the audit passes on all three.
+
+**Outstanding**
+- Moderate advisories already on `main`, which do not fail the gate: `esbuild` (GHSA-67mh-4wv8-2f99), `fast-uri` (4), `minimatch` (2, via typescript-eslint).
+- GHSA-w3gc-668g-rf8f cannot be confirmed by `npm audit` until GitHub adds it to its global database.
+- The CI runner port 54322 clash recurs (3 times so far).
+- This report was left uncommitted in the main worktree, because session 85 was not authorised to commit to the feature branches. It was committed in session 86.
+
+**Next:**
+1. Review and merge #42.
+2. Then, in a new session, merge `main` down the stack (#39 → #40 → #41) and confirm the audit passes on each.
+
+**Paste-ready prompt for the next session:**
+
+```
+SESSION 86 — KOLEKTO: BRING THE cross-spawn FIX INTO THE STACKED PRs. Read docs/phase-4/payment-integration-status-2026-11-12.md
+"Latest report" (sessions 85 and 84). Precondition: PR #42 (fix/cross-spawn-security-audit) is merged into main — verify it.
+Then: merge origin/main into feat/frontend-redesign, then feat/frontend-redesign into feat/collection-creation-fundraiser, then
+that into feat/recurring-and-payment-reliability (ordinary merges, no rebase, no force-push); confirm package-lock.json resolves
+cross-spawn 7.1.2 on each; run tsc + unit tests on each tip; push in order; confirm the "secret and dependency scanning" check
+passes on #39, #40 and #41. Commit this uncommitted Session 85 status-doc entry with the branch-3 merge. Not authorised: merging
+PRs, auto-merge, deploys, staging/production, Paystack, real email.
+```
+
 
 ### Session 84 — branch separation, commits, pushes and stacked PRs (2026-12-04)
 
