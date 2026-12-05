@@ -1,10 +1,12 @@
 import { getPublicCommunity, listPublicCommunityCollections, type PublicCommunityCollection } from "@kolekto/db";
 import { BadgeCheck, CalendarDays, Mail, MapPin, Phone, ShieldAlert } from "lucide-react";
+import { Badge, Banner, buttonClasses, EmptyState, Eyebrow, Illustration, KolektoMark, SectionHeading } from "@kolekto/ui";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { describeAmount, formatDate } from "../../lib/collection-display.ts";
 import { communityTypeLabel, initials } from "../../lib/community-display.ts";
+import { avatarTint } from "../../components/Avatar.tsx";
 
 /**
  * The public community page (D-J), at /[communitySlug] beside the existing
@@ -54,93 +56,99 @@ export default async function PublicCommunityPage({ params }: Params) {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg)]">
-      <header className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-        <div className="h-24 bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-primary-strong)] sm:h-32" aria-hidden="true" />
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pb-6 sm:px-6">
-          <div className="-mt-10 flex items-end gap-4 sm:-mt-12">
-            {isHttpsImage(community.logo_url) ? (
-              // A community-supplied logo on an external host.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={community.logo_url}
-                alt={`${community.name} logo`}
-                referrerPolicy="no-referrer"
-                className="h-20 w-20 shrink-0 rounded-[var(--radius-lg)] border-4 border-[var(--color-surface)] bg-[var(--color-surface)] object-cover sm:h-24 sm:w-24"
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[var(--radius-lg)] border-4 border-[var(--color-surface)] bg-[var(--color-primary)] text-2xl font-semibold text-[var(--color-primary-fg)] sm:h-24 sm:w-24"
-              >
-                {initials(community.name)}
-              </span>
-            )}
+      <header className="relative">
+        {/* Brand Gather pattern on the ink, not a gradient (Brand Book: no gradients; D5). */}
+        <div className="k-ink-pattern relative h-40 bg-[var(--color-ink)] sm:h-56" style={{ backgroundSize: "150px 150px" }}>
+          <div className="mx-auto flex max-w-5xl items-center px-4 py-4 sm:px-6">
+            <KolektoMark size={28} title="" />
           </div>
-
-          <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)] sm:text-3xl">{community.name}</h1>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-[var(--color-text-muted)]">
-              <span>{communityTypeLabel(community.type)}</span>
-              {community.institution && <span>· {community.institution}</span>}
-              {location && (
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                  {location}
-                </span>
-              )}
-              {verified ? (
-                <span className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--color-success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-success)]">
-                  <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Verified by Kolekto
-                </span>
+        </div>
+        <div className="mx-auto -mt-20 w-full max-w-5xl px-4 sm:-mt-24 sm:px-6">
+          <div className="k-rise relative rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[var(--shadow-md)] sm:p-8">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+              {isHttpsImage(community.logo_url) ? (
+                // A community-supplied logo on an external host.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={community.logo_url}
+                  alt={`${community.name} logo`}
+                  referrerPolicy="no-referrer"
+                  className="-mt-14 h-24 w-24 shrink-0 rounded-[28px] bg-[var(--color-surface)] object-cover shadow-[var(--shadow-md)] ring-4 ring-[var(--color-surface)] sm:-mt-16 sm:h-28 sm:w-28"
+                />
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--color-warning-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-warning)]">
-                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                  Not yet verified
+                <span
+                  aria-hidden="true"
+                  className={`${avatarTint(community.name)} -mt-14 flex h-24 w-24 shrink-0 items-center justify-center rounded-[28px] text-3xl font-extrabold shadow-[var(--shadow-md)] ring-4 ring-[var(--color-surface)] sm:-mt-16 sm:h-28 sm:w-28`}
+                >
+                  {initials(community.name)}
                 </span>
               )}
-            </div>
-            {community.description && (
-              <p className="max-w-2xl whitespace-pre-line text-sm leading-relaxed text-[var(--color-text)]">{community.description}</p>
-            )}
-            {(community.contact_email || community.contact_phone_e164) && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                {community.contact_email && (
-                  <a href={`mailto:${community.contact_email}`} className="inline-flex items-center gap-1 text-[var(--color-primary)] hover:underline">
-                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                    {community.contact_email}
-                  </a>
+              <div className="flex min-w-0 flex-1 flex-col gap-3">
+                <Eyebrow>{communityTypeLabel(community.type)}</Eyebrow>
+                <h1 className="text-[30px] font-extrabold leading-[1.05] tracking-[-0.04em] text-[var(--color-text)] sm:text-[42px]">
+                  {community.name}
+                </h1>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-[var(--color-text-muted)]">
+                  {verified ? (
+                    <Badge tone="success" icon={<BadgeCheck aria-hidden="true" />}>
+                      Verified by Kolekto
+                    </Badge>
+                  ) : (
+                    <Badge tone="warning" icon={<ShieldAlert aria-hidden="true" />}>
+                      Not yet verified
+                    </Badge>
+                  )}
+                  {community.institution && <span>{community.institution}</span>}
+                  {location && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                      {location}
+                    </span>
+                  )}
+                </div>
+                {community.description && (
+                  <p className="max-w-2xl whitespace-pre-line text-[15px] leading-6 text-[var(--color-text)]">{community.description}</p>
                 )}
-                {community.contact_phone_e164 && (
-                  <a href={`tel:${community.contact_phone_e164}`} className="inline-flex items-center gap-1 text-[var(--color-primary)] hover:underline">
-                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                    {community.contact_phone_e164}
-                  </a>
+                {(community.contact_email || community.contact_phone_e164) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {community.contact_email && (
+                      <a href={`mailto:${community.contact_email}`} className={buttonClasses({ variant: "secondary", size: "sm" })}>
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                        {community.contact_email}
+                      </a>
+                    )}
+                    {community.contact_phone_e164 && (
+                      <a href={`tel:${community.contact_phone_e164}`} className={buttonClasses({ variant: "secondary", size: "sm" })}>
+                        <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                        {community.contact_phone_e164}
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6">
+      <main className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-4 py-10 sm:px-6">
         {!verified && (
-          <p className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-text-muted)]">
+          <Banner tone="neutral">
             Kolekto has not yet verified who runs this community. Payments go to the collection you choose and are recorded
             against it, but check that you know the organisers before you pay.
-          </p>
+          </Banner>
         )}
 
-        <section aria-labelledby="open-heading" className="flex flex-col gap-3">
-          <h2 id="open-heading" className="text-base font-semibold text-[var(--color-text)]">
-            Collections
-          </h2>
+        <section aria-labelledby="open-heading" className="flex flex-col gap-4">
+          <SectionHeading id="open-heading" title="Collections" count={open.length} />
           {open.length === 0 ? (
-            <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] p-6 text-center text-sm text-[var(--color-text-muted)]">
-              {community.name} has no public collections open right now.
-            </p>
+            <EmptyState
+              illustration={<Illustration name="empty-collections" width={160} />}
+              title="Nothing open right now"
+              description={`${community.name} has no public collections open right now.`}
+            />
           ) : (
-            <ul className="grid gap-4 sm:grid-cols-2">
+            <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {open.map((collection) => (
                 <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} />
               ))}
@@ -149,11 +157,9 @@ export default async function PublicCommunityPage({ params }: Params) {
         </section>
 
         {ended.length > 0 && (
-          <section aria-labelledby="ended-heading" className="flex flex-col gap-3">
-            <h2 id="ended-heading" className="text-sm font-semibold text-[var(--color-text-muted)]">
-              Ended
-            </h2>
-            <ul className="grid gap-4 sm:grid-cols-2">
+          <section aria-labelledby="ended-heading" className="flex flex-col gap-4">
+            <SectionHeading id="ended-heading" title="Ended" count={ended.length} />
+            <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {ended.map((collection) => (
                 <CollectionCard key={collection.slug} communitySlug={community.slug} collection={collection} />
               ))}
@@ -162,10 +168,14 @@ export default async function PublicCommunityPage({ params }: Params) {
         )}
       </main>
 
-      <footer className="border-t border-[var(--color-border)] py-6 text-center text-xs text-[var(--color-text-muted)]">
-        Powered by{" "}
-        <Link href="/" className="font-semibold text-[var(--color-primary)] hover:underline">
-          Kolekto
+      <footer className="border-t border-[var(--color-border)] py-8 text-center text-sm text-[var(--color-text-muted)]">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 rounded-[var(--radius-pill)] bg-[var(--color-surface)] px-4 py-2 font-medium shadow-[var(--shadow-sm)] hover:text-[var(--color-text)]"
+        >
+          Recorded with
+          <KolektoMark size={18} title="" />
+          <span className="font-extrabold tracking-[-0.02em] text-[var(--color-primary-strong)]">Kolekto</span>
         </Link>
       </footer>
     </div>
@@ -187,7 +197,7 @@ function CollectionCard({ communitySlug, collection }: { communitySlug: string; 
           // eslint-disable-next-line @next/next/no-img-element
           <img src={collection.cover_image_url} alt="" className="h-36 w-full object-cover" />
         ) : (
-          <div className="h-2 bg-[var(--color-primary)]" aria-hidden="true" />
+          <div className="k-pattern-cream h-20" aria-hidden="true" />
         )}
         <div className="flex flex-1 flex-col gap-1.5 p-4">
           <div className="flex items-start justify-between gap-2">

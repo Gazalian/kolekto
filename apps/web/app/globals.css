@@ -8,17 +8,225 @@
 
 @theme inline {
   --color-bg: var(--color-bg);
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  /* Manrope (Brand Book typography). The variables come from next/font in
+     app/layout.tsx; the fallbacks cover the naira sign, which Manrope lacks. */
+  --font-sans: var(--font-manrope), Roboto, "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 html {
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Brand form controls: checkboxes and radios in deep emerald. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--color-primary);
+}
+
+/* Money and dates line up (Brand Book: financial typography). */
+.tabular,
+[data-money] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Gather pattern (Brand Book graphic language). Replaces gradients. */
+.k-pattern-emerald {
+  background-color: var(--color-primary);
+  background-image: url("/brand/pattern/gather-emerald.svg");
+  background-size: 240px 240px;
+}
+/* Same pattern on the fixed brand emerald, for brand panels that stay
+   emerald in dark mode too (sign-in panel, landing footer). */
+.k-pattern-brand {
+  background-color: #047857;
+  background-image: url("/brand/pattern/gather-emerald.svg");
+  background-size: 240px 240px;
+}
+.k-pattern-cream {
+  background-color: #faf7f2;
+  background-image: url("/brand/pattern/gather-cream.svg");
+  background-size: 240px 240px;
+}
+:root[data-theme="dark"] .k-pattern-emerald,
+:root[data-theme="dark"] .k-pattern-cream {
+  background-color: #0b1a15;
+  background-image: url("/brand/pattern/gather-night.svg");
+}
+
+/* ── Signature surfaces (packages/ui Signature.tsx) ─────────────────────── */
+
+/* The Gather pattern on feature panels (vault card, hero bands): mint in
+   light mode, night in dark mode. */
+.k-ink-pattern {
+  background-image: url("/brand/pattern/gather-mint.svg");
+  background-size: 160px 160px;
+}
+:root[data-theme="dark"] .k-ink-pattern {
+  background-image: url("/brand/pattern/gather-ink-night.svg");
+}
+
+/* Workspace sidebar (AppShell): evergreen in light mode, the dark surface in
+   dark mode (--sidebar-* tokens). Shared parts inside it (bell, theme switch,
+   avatars) read the --color-* tokens, so light mode re-points those here. */
+.k-sidebar {
+  background-color: var(--sidebar-bg);
+  color: var(--sidebar-fg);
+  border-color: var(--sidebar-line);
+}
+:root:not([data-theme="dark"]) .k-sidebar {
+  --color-text: var(--sidebar-fg);
+  --color-text-muted: var(--sidebar-muted);
+  --color-text-faint: var(--sidebar-muted);
+  --color-bg: var(--sidebar-hover);
+  --color-surface-hover: var(--sidebar-hover);
+  --color-border: var(--sidebar-line);
+  --color-border-strong: rgb(255 255 255 / 0.3);
+  --color-danger-bg: rgb(255 255 255 / 0.1);
+  --color-danger-text: #fecaca;
+  --k-wordmark: #f3efe7;
+  --focus-ring: 0 0 0 2px #0f4c3a, 0 0 0 4px #6ee7b7;
+}
+/* Initials avatars keep their own tinted colours on the green. */
+:root:not([data-theme="dark"]) .k-sidebar .k-avatar {
+  --color-text: #1a2420;
+}
+/* The notification panel opens from the bell inside the sidebar: it keeps
+   the ordinary light surface colours. */
+:root:not([data-theme="dark"]) .k-sidebar [role="region"][aria-label="Notifications"] {
+  --color-text: #1a2420;
+  --color-text-muted: #5c6761;
+  --color-text-faint: #67716b;
+  --color-bg: #fcfbf8;
+  --color-surface-hover: #f4f0e8;
+  --color-border: #e7e1d6;
+  --color-border-strong: #8a938d;
+  --color-primary: #047857;
+  --color-danger-bg: #fde8e6;
+  --color-danger-text: #b42318;
+  --focus-ring: 0 0 0 2px #fcfbf8, 0 0 0 4px #047857;
+  color: var(--color-text);
+}
+/* The Gather pattern, very faint, at the foot of the sidebar. */
+.k-sidebar-pattern {
+  background-image: url("/brand/pattern/gather-evergreen.svg");
+  background-size: 180px 180px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 70%);
+  mask-image: linear-gradient(to bottom, transparent, #000 70%);
+  opacity: 0.7;
+}
+:root[data-theme="dark"] .k-sidebar-pattern {
+  background-image: url("/brand/pattern/gather-ink-night.svg");
+  opacity: 0.5;
+}
+
+/* Ledger paper: the faintest ruled lines, for record surfaces (receipts). */
+.k-ledger {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 31px,
+    color-mix(in srgb, var(--color-border) 60%, transparent) 31px,
+    color-mix(in srgb, var(--color-border) 60%, transparent) 32px
+  );
+}
+
+/* A receipt slip: zig-zag tear edges top and bottom. */
+.k-slip {
+  --k-tooth: 10px;
+  -webkit-mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--k-tooth) 51% repeat-x,
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--k-tooth) 51% repeat-x;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--k-tooth) 51% repeat-x,
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--k-tooth) 51% repeat-x;
+}
+
+/* Entrance: content rises into place once, quickly. Stagger with --k-i. */
+@keyframes k-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.k-rise {
+  animation: k-rise var(--duration-slow) var(--ease-out) both;
+  animation-delay: calc(var(--k-i, 0) * 45ms);
+}
+
+/* The Count: dots fill in one after another. */
+@keyframes k-dot {
+  from { transform: scale(0.2); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.k-dot {
+  animation: k-dot 260ms var(--ease-out) both;
+}
+
+/* Pop: a small menu or popover opening from its corner. */
+@keyframes k-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.k-pop {
+  animation: k-pop 170ms var(--ease-out) both;
+  transform-origin: top left;
+}
+
+/* Lift: interactive cards rise a little on hover (pointer devices only). */
+@media (hover: hover) {
+  .k-lift {
+    transition: transform var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-standard);
+  }
+  .k-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
+}
+
+/* Room for the phone bottom bar (AppShell) and the home indicator. */
+.k-safe-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+}
+@media (max-width: 639px) {
+  .k-has-bottom-bar {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6.5rem);
+  }
+}
+
+/* Hide scrollbars on horizontal chip rows while keeping them scrollable. */
+.k-scroll-x {
+  scrollbar-width: none;
+}
+.k-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Skeleton shimmer: slow, and still when the user asks for less motion. */
+@keyframes k-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.k-skeleton {
+  background: linear-gradient(90deg, var(--color-surface-sunken) 0%, var(--color-surface-hover) 50%, var(--color-surface-sunken) 100%);
+  background-size: 200% 100%;
+  animation: k-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-skeleton { animation: none; }
+  .k-rise, .k-dot, .k-pop { animation: none; }
+  .k-lift:hover { transform: none; }
+  *:not([data-spinner]) { transition-duration: 0ms !important; animation-duration: 0ms !important; }
 }
 
 *:focus-visible {
@@ -41,21 +249,52 @@ body {
     display: block;
     width: 100%;
   }
-  table[data-responsive] tr {
-    border-bottom: 1px solid var(--color-border);
-    padding: 0.75rem 0;
+  /* Each row becomes its own card; the table shell steps back. */
+  .k-table:has(> table[data-responsive]) {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+  table[data-responsive] tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  table[data-responsive] tbody > tr {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-sm);
+    padding: 0.625rem 0;
   }
   table[data-responsive] td {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.25rem 1rem;
+    padding: 0.375rem 1rem;
     text-align: right;
   }
   table[data-responsive] td[data-label]::before {
     content: attr(data-label);
-    font-weight: 500;
+    flex-shrink: 0;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--color-text-muted);
     text-align: left;
+  }
+  table[data-responsive] td[data-label=""] {
+    justify-content: flex-end;
+    border-top: 1px dashed var(--color-border);
+    margin-top: 0.375rem;
+    padding-top: 0.625rem;
+  }
+  table[data-responsive] td[data-label=""]:empty,
+  table[data-responsive] td[data-label=""]:has(> :only-child:empty) {
+    display: none;
   }
 }

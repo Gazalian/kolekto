@@ -13,6 +13,7 @@
 
 import type { BadgeTone } from "@kolekto/ui";
 import { formatNaira, kobo } from "@kolekto/domain";
+import { statusView } from "./status-display.ts";
 
 export type CollectionStatus =
   | "draft"
@@ -25,43 +26,17 @@ export type CollectionStatus =
 
 export type ObligationStatus = "unpaid" | "in_installments" | "overdue" | "paid" | "exempt" | "cancelled";
 
-export const STATUS_TONE: Record<CollectionStatus, BadgeTone> = {
-  draft: "neutral",
-  scheduled: "info",
-  active: "success",
-  paused: "warning",
-  closed: "neutral",
-  suspended: "danger",
-  archived: "neutral",
-};
+// Labels and tones come from the one status source (lib/status-display.ts).
+const pick = <K extends string>(domain: "collection" | "obligation", keys: readonly K[], field: "label" | "tone") =>
+  Object.fromEntries(keys.map((k) => [k, statusView(domain, k)[field]])) as Record<K, never>;
 
-export const STATUS_LABEL: Record<CollectionStatus, string> = {
-  draft: "Draft",
-  scheduled: "Scheduled",
-  active: "Open",
-  paused: "Paused",
-  closed: "Closed",
-  suspended: "Suspended",
-  archived: "Archived",
-};
+const COLLECTION_STATUSES = ["draft", "scheduled", "active", "paused", "closed", "suspended", "archived"] as const;
+const OBLIGATION_STATUSES = ["unpaid", "in_installments", "overdue", "paid", "exempt", "cancelled"] as const;
 
-export const OBLIGATION_TONE: Record<ObligationStatus, BadgeTone> = {
-  unpaid: "neutral",
-  in_installments: "info",
-  overdue: "danger",
-  paid: "success",
-  exempt: "warning",
-  cancelled: "neutral",
-};
-
-export const OBLIGATION_LABEL: Record<ObligationStatus, string> = {
-  unpaid: "Not yet paid",
-  in_installments: "Paying in installments",
-  overdue: "Overdue",
-  paid: "Paid",
-  exempt: "Exempt",
-  cancelled: "Cancelled",
-};
+export const STATUS_TONE: Record<CollectionStatus, BadgeTone> = pick("collection", COLLECTION_STATUSES, "tone");
+export const STATUS_LABEL: Record<CollectionStatus, string> = pick("collection", COLLECTION_STATUSES, "label");
+export const OBLIGATION_TONE: Record<ObligationStatus, BadgeTone> = pick("obligation", OBLIGATION_STATUSES, "tone");
+export const OBLIGATION_LABEL: Record<ObligationStatus, string> = pick("obligation", OBLIGATION_STATUSES, "label");
 
 export const AMOUNT_MODEL_LABEL: Record<string, string> = {
   fixed: "Everyone pays the same",

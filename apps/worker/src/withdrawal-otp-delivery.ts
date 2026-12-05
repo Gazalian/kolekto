@@ -70,7 +70,7 @@ export function withdrawalOtpEmail(d: WithdrawalOtpDelivery, code: string): Emai
   const html = [
     `<p>${esc(greeting)}</p>`,
     `<p>Your Kolekto withdrawal confirmation code is:</p>`,
-    `<p style="font-size:28px;font-weight:700;letter-spacing:6px;font-family:monospace">${esc(code)}</p>`,
+    `<p style="display:inline-block;margin:8px 0 16px;padding:12px 20px;background-color:#F1EEE8;border-radius:12px;font-size:32px;font-weight:700;letter-spacing:8px;color:#0F4C3A;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace">${esc(code)}</p>`,
     `<p>It confirms that you asked to withdraw <strong>${esc(amount)}</strong> from “${esc(d.collectionName)}” (${esc(d.communityName)}) to your ${esc(d.bankName)} account ending ${esc(d.accountLast4)} (reference ${esc(d.withdrawalReference)}).</p>`,
     `<p>The code is valid for ${WITHDRAWAL_OTP_VALIDITY_MINUTES} minutes and can be used once.</p>`,
     `<p><strong>Entering this code does not approve or pay the withdrawal.</strong> Once you have verified it, an authorised community administrator (never you) must still review and approve it, and the money is sent only after that.</p>`,

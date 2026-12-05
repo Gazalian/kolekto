@@ -1,9 +1,10 @@
 "use client";
 
-import { Badge, Banner, Button, Card, CardBody, TextField } from "@kolekto/ui";
+import { Banner, Button, Card, CardBody, TextField } from "@kolekto/ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { checkInAction, checkOutAction, searchAttendeesAction } from "./check-in-actions.ts";
+import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
 
 /**
  * The door (M7.5 part E).
@@ -207,13 +208,7 @@ export function CheckInPanel({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {isInside ? (
-                    <Badge tone="success">Inside</Badge>
-                  ) : person.checkedOutAt ? (
-                    <Badge tone="neutral">Left</Badge>
-                  ) : (
-                    <Badge tone="neutral">Not arrived</Badge>
-                  )}
+                  <StatusBadge domain="checkIn" value={isInside ? "inside" : person.checkedOutAt ? "left" : "not_arrived"} />
 
                   {canCheckIn && (
                     <Button

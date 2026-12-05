@@ -35,7 +35,39 @@ export function Avatar({
   return (
     <span
       aria-hidden="true"
-      className={`${className} flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] font-semibold text-[var(--color-primary-fg)]`}
+      className={`k-avatar ${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-full font-semibold`}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+/*
+ * Initials sit on one of six warm tints from the palette (brand guide 5.11),
+ * picked by a stable hash of the name so a person keeps their colour. Each
+ * pair is a tint background with its matching -text colour (all pass AA).
+ */
+const AVATAR_TINTS = [
+  "bg-[var(--color-success-bg)] text-[var(--color-success-text)]",
+  "bg-[var(--color-accent-bg)] text-[var(--color-accent-text)]",
+  "bg-[var(--color-warning-bg)] text-[var(--color-warning-text)]",
+  "bg-[var(--color-info-bg)] text-[var(--color-info-text)]",
+  "bg-[var(--color-surface-sunken)] text-[var(--color-text)]",
+  "bg-[var(--color-primary)] text-[var(--color-primary-fg)]",
+] as const;
+
+export function avatarTint(name: string): string {
+  let h = 0;
+  for (const ch of name.trim().toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVATAR_TINTS[h % AVATAR_TINTS.length]!;
+}
+
+/** A community without a logo: its initials in a rounded square, same tints. */
+export function CommunityAvatar({ name, className = "h-10 w-10 text-sm" }: { name: string; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`k-avatar ${className} ${avatarTint(name)} flex shrink-0 items-center justify-center rounded-[var(--radius-md)] font-bold`}
     >
       {initials(name)}
     </span>

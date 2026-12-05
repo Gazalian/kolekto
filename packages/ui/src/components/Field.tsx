@@ -1,9 +1,12 @@
 import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, forwardRef, useId } from "react";
 import { cn } from "../cn.ts";
 
+/* Inputs (Brand Book: 8 px radius for inputs and chips). 44 px tall and 16 px
+   text on phones, so taps land and iOS does not zoom; 40 px / 14 px from sm. */
 const CONTROL_CLASSES =
-  "w-full rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] " +
-  "px-3 py-2 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-faint)] " +
+  "w-full min-h-11 rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] " +
+  "px-3 py-2 text-base text-[var(--color-text)] placeholder:text-[var(--color-text-faint)] sm:min-h-10 sm:text-sm " +
+  "transition-shadow duration-[var(--duration-fast)] " +
   "focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] " +
   "disabled:opacity-50 disabled:cursor-not-allowed aria-[invalid=true]:border-[var(--color-danger)]";
 
@@ -33,7 +36,11 @@ function FieldWrapper({ label, hint, error, required, htmlFor, children }: Field
         </p>
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-xs font-medium text-[var(--color-danger)]">
+        <p id={errorId} role="alert" className="flex items-start gap-1 text-xs font-medium text-[var(--color-danger-text)]">
+          <svg viewBox="0 0 24 24" className="mt-px h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7.5v5M12 16h.01" />
+          </svg>
           {error}
         </p>
       )}

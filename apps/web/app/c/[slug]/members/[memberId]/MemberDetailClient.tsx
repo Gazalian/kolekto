@@ -13,6 +13,7 @@ import {
   updateMemberAction,
 } from "../actions.ts";
 import { MembershipPanel, type MembershipIdView } from "./MembershipPanel.tsx";
+import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
 
 /**
  * One member, as the community actually thinks about them (§20, §41).
@@ -75,14 +76,8 @@ export function MemberDetailClient({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold text-[var(--color-text)]">{member.full_name}</h1>
-            <Badge
-              tone={
-                isArchived ? "neutral" : member.status === "active" ? "success" : member.status === "suspended" ? "warning" : "info"
-              }
-            >
-              {member.status.replace("_", " ")}
-            </Badge>
+            <h1 className="text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">{member.full_name}</h1>
+            <StatusBadge domain="member" value={isArchived ? "archived" : member.status} />
           </div>
 
           <div className="flex flex-wrap gap-2">

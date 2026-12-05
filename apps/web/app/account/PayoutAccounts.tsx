@@ -1,7 +1,10 @@
 "use client";
 
-import { Badge, Banner, Button, SelectField, Spinner, TextField } from "@kolekto/ui";
+import { Badge, Banner, Button, Medallion, SelectField, Spinner, TextField } from "@kolekto/ui";
+import { Landmark } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
+import { SectionHeader } from "./SectionHeader.tsx";
 
 import {
   addBankAccountAction,
@@ -41,6 +44,7 @@ export function PayoutAccounts() {
   const [accountNumber, setAccountNumber] = useState("");
   const [message, setMessage] = useState<{ tone: "success" | "info" | "danger"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+  const router = useRouter();
   const [now] = useState(() => Date.now());
 
   const reload = useCallback(() => {
@@ -79,6 +83,7 @@ export function PayoutAccounts() {
           text: `${result.outcome === "reused" ? "This account is already saved" : "Account verified"}${result.accountName ? ` — ${result.accountName}` : ""}.${when}`,
         });
       }
+      router.refresh(); // the page's summary and verification step read the same accounts
       reload();
     });
   }
@@ -88,20 +93,20 @@ export function PayoutAccounts() {
     startTransition(async () => {
       const result = await fn();
       if (result.error) setMessage({ tone: "danger", text: result.error });
+      else router.refresh(); // the page's summary and verification step read the same accounts
       reload();
     });
   }
 
   return (
-    <section id="payout-accounts" className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-medium text-[var(--color-text)]">Bank accounts for withdrawals</h2>
-        <p className="text-sm text-[var(--color-text-muted)]">
-          Withdrawals are paid only to your own account. Kolekto checks with your bank that the account name matches
-          your profile name. For your security, an account added after your first can receive withdrawals 48 hours
-          after it is added.
-        </p>
-      </div>
+    <section className="flex flex-col gap-5" aria-labelledby="payout-heading">
+      <SectionHeader
+        id="payout-heading"
+        icon={<Landmark />}
+        tone="accent"
+        title="Bank accounts for withdrawals"
+        description="Withdrawals are paid only to your own account. Kolekto checks with your bank that the account name matches your profile name. For your security, an account added after your first can receive withdrawals 48 hours after it is added."
+      />
 
       {loadError && <Banner tone="danger">{loadError}</Banner>}
       {accounts === null && !loadError ? (
@@ -111,9 +116,12 @@ export function PayoutAccounts() {
           <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[var(--radius-md)] border border-[var(--color-border)]">
             {accounts.length === 0 && <li className="p-3 text-sm text-[var(--color-text-muted)]">No bank accounts yet.</li>}
             {accounts.map((a) => (
-              <li key={a.id} className="flex flex-col gap-1 p-3 text-sm">
+              <li key={a.id} className="flex flex-col gap-1 p-3 text-sm sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-[var(--color-text)]">
+                  <span className="flex items-center gap-2.5 font-medium text-[var(--color-text)]">
+                    <Medallion tone="neutral" size="sm">
+                      <Landmark />
+                    </Medallion>
                     {a.bankName} ••••{a.accountLast4}
                     {a.isDefault && <span className="ml-2 text-xs text-[var(--color-text-muted)]">Default</span>}
                   </span>

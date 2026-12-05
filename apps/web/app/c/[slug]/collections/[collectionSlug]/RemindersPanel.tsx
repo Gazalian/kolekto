@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Banner, Button, Card, CardBody, Dialog, Spinner, TextField } from "@kolekto/ui";
+import { Banner, Button, Card, CardBody, Dialog, Spinner, TextField } from "@kolekto/ui";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { formatDistanceToNow } from "../../../../../lib/format.ts";
 import {
@@ -9,6 +9,7 @@ import {
   type ReminderRowView,
   type ReminderSummaryView,
 } from "./money-actions.ts";
+import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
 
 /**
  * Payment reminders to members who have not paid (design:
@@ -175,8 +176,8 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
                 }}
                 className={
                   filter === f
-                    ? "rounded-full bg-[var(--color-text)] px-3 py-1 text-xs font-medium text-[var(--color-surface)]"
-                    : "rounded-full border border-[var(--color-border)] px-3 py-1 text-xs text-[var(--color-text-muted)]"
+                    ? "rounded-[var(--radius-pill)] border border-[var(--color-primary)] bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-primary-fg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                    : "rounded-[var(--radius-pill)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
                 }
               >
                 {{ unpaid: "Not paid", reminded: "Reminded", paid: "Paid", all: "Everyone" }[f]}
@@ -226,13 +227,7 @@ export function RemindersPanel({ slug, collectionSlug }: { slug: string; collect
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-[var(--color-text)]">{r.fullName}</span>
                       {r.memberCode && <span className="font-mono text-xs text-[var(--color-text-muted)]">{r.memberCode}</span>}
-                      {r.paid ? (
-                        <Badge tone="success">Paid</Badge>
-                      ) : r.exempt ? (
-                        <Badge>Exempt</Badge>
-                      ) : (
-                        <Badge tone="warning">Not paid</Badge>
-                      )}
+                      <StatusBadge domain="reminder" value={r.paid ? "paid" : r.exempt ? "exempt" : "unpaid"} />
                     </div>
                     <p className="text-xs text-[var(--color-text-muted)]">
                       {r.reminderCount > 0

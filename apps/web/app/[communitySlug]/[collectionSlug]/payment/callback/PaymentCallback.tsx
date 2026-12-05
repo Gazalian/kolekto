@@ -1,5 +1,7 @@
 "use client";
 
+import { buttonClasses, Illustration, type IllustrationName, KolektoMark, SpinnerGlyph } from "@kolekto/ui";
+import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { ConfirmPaymentResult } from "@kolekto/payments";
@@ -21,7 +23,7 @@ interface View {
 function viewFor(result: ConfirmPaymentResult): View {
   switch (result.outcome) {
     case "completed":
-      return { status: "completed", message: "Your payment was successful. Thank you!" };
+      return { status: "completed", message: "Your payment is on the record. Your receipt is below." };
     case "needs_review":
       return {
         status: "review",
@@ -41,7 +43,7 @@ function viewFor(result: ConfirmPaymentResult): View {
           message: "This payment was not completed within 30 minutes, so it was cancelled. No payment was received. You can start a new payment.",
         };
       }
-      return { status: "failed", message: "Your payment was not successful. Please try again." };
+      return { status: "failed", message: "Your bank did not confirm this payment, so it was not applied. Try again." };
     case "not_found":
       return { status: "error", message: "This payment could not be found." };
     case "provider_unavailable":
@@ -54,92 +56,41 @@ function viewFor(result: ConfirmPaymentResult): View {
   }
 }
 
+/*
+ * Headings and messages follow the voice doc (brand guide 11): sentence case,
+ * say what happened, then what to do. "You have not been charged" is never
+ * claimed here because the outcome does not prove it.
+ */
 const HEADINGS: Record<Status, string> = {
-  verifying: "Verifying your payment",
-  completed: "Payment Successful",
-  pending: "Payment Pending",
-  waiting: "Payment Pending",
-  failed: "Payment Failed",
-  abandoned: "Payment Abandoned",
-  review: "Payment Under Review",
-  error: "Error",
+  verifying: "Checking your payment",
+  completed: "Received",
+  pending: "Not received yet",
+  waiting: "Not received yet",
+  failed: "Payment did not go through",
+  abandoned: "Payment timed out",
+  review: "Being checked",
+  error: "We could not find this payment",
 };
 
-function Spinner() {
-  return (
-    <svg className="mx-auto h-10 w-10 animate-spin text-[var(--color-primary)]" viewBox="0 0 24 24" fill="none">
-      <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-      <path
-        className="opacity-80"
-        d="M12 2a10 10 0 0 1 10 10"
-        stroke="currentColor"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+const ILLUSTRATION: Record<Exclude<Status, "verifying">, IllustrationName> = {
+  completed: "payment-received",
+  pending: "payment-pending",
+  waiting: "payment-pending",
+  failed: "payment-failed",
+  abandoned: "payment-timeout",
+  review: "payment-review",
+  error: "payment-failed",
+};
 
-function CheckIcon() {
-  return (
-    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-success-bg)]">
-      <svg className="h-7 w-7 text-[var(--color-success)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M20 6 9 17l-5-5" />
-      </svg>
-    </div>
-  );
-}
-
-function WarningIcon() {
-  return (
-    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-warning-bg)]">
-      <svg className="h-7 w-7 text-[var(--color-warning)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="8" x2="12" y2="12" />
-        <line x1="12" y1="16" x2="12.01" y2="16" />
-      </svg>
-    </div>
-  );
-}
-
-function ErrorIcon() {
-  return (
-    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-danger-bg)]">
-      <svg className="h-7 w-7 text-[var(--color-danger)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18" />
-        <line x1="6" y1="6" x2="18" y2="18" />
-      </svg>
-    </div>
-  );
-}
-
-function ClockIcon() {
-  return (
-    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-warning-bg)]">
-      <svg className="h-7 w-7 text-[var(--color-warning)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10" />
-        <polyline points="12 6 12 12 16 14" />
-      </svg>
-    </div>
-  );
-}
-
-function StatusIcon({ status }: { status: Status }) {
-  switch (status) {
-    case "verifying":
-      return <Spinner />;
-    case "completed":
-      return <CheckIcon />;
-    case "pending":
-    case "waiting":
-      return <ClockIcon />;
-    case "review":
-      return <WarningIcon />;
-    case "failed":
-    case "abandoned":
-    case "error":
-      return <ErrorIcon />;
+function StatusMedallion({ status }: { status: Status }) {
+  if (status === "verifying") {
+    return (
+      <div className="mx-auto flex h-[120px] w-[120px] items-center justify-center rounded-full bg-[var(--color-success-bg)] text-[var(--color-primary)]">
+        <SpinnerGlyph className="h-10 w-10" />
+      </div>
+    );
   }
+  return <Illustration name={ILLUSTRATION[status]} width={120} className="mx-auto" />;
 }
 
 export function PaymentCallback({
@@ -171,7 +122,7 @@ export function PaymentCallback({
           if (!cancelled) setReceipt(r);
         }
       } catch {
-        next = { status: "error", message: "Something went wrong while checking your payment. Please contact the organiser." };
+        next = { status: "error", message: "Something went wrong while checking your payment. Contact the organiser and share the reference below." };
       }
       if (cancelled) return;
 
@@ -202,20 +153,20 @@ export function PaymentCallback({
       <div className="w-full max-w-md">
         {/* Status card */}
         <div
-          className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[var(--shadow-md)] sm:p-8"
+          className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[var(--shadow-md)] sm:p-8"
           role="status"
           aria-live="polite"
         >
           <div className="mb-5">
-            <StatusIcon status={view.status} />
+            <StatusMedallion status={view.status} />
           </div>
 
-          <h1 className="text-center text-xl font-semibold text-[var(--color-text)]">
+          <h1 className="text-center text-[28px] font-bold leading-[34px] tracking-[-0.02em] text-[var(--color-text)]">
             {HEADINGS[view.status]}
           </h1>
 
-          <p className="mt-3 text-center text-sm leading-relaxed text-[var(--color-text-muted)]">
-            {view.message || "Please wait a moment…"}
+          <p className="mt-3 text-center text-[15px] leading-6 text-[var(--color-text-muted)]">
+            {view.message || "This takes a few seconds."}
           </p>
 
           {view.status === "completed" && (
@@ -225,7 +176,7 @@ export function PaymentCallback({
           )}
 
           {reference && view.status !== "completed" && view.status !== "verifying" && view.status !== "error" && (
-            <p className="mt-4 break-all rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-3 py-2 text-center font-mono text-xs text-[var(--color-text-muted)]">
+            <p className="mt-4 break-all rounded-[var(--radius-sm)] bg-[var(--color-surface-sunken)] px-3 py-2 text-center font-mono text-xs tracking-wide text-[var(--color-text-muted)]">
               {reference}
             </p>
           )}
@@ -233,9 +184,9 @@ export function PaymentCallback({
           {(view.status === "failed" || view.status === "abandoned" || view.status === "waiting") && (
             <a
               href={`/${encodeURIComponent(communitySlug)}/${encodeURIComponent(collectionSlug)}`}
-              className="mt-5 flex w-full items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--color-primary-fg)] no-underline hover:bg-[var(--color-primary-strong)]"
+              className={buttonClasses({ size: "lg", className: "mt-5 w-full no-underline" })}
             >
-              Start a new payment
+              {view.status === "failed" ? "Try again" : "Start a new payment"}
             </a>
           )}
         </div>
@@ -248,8 +199,11 @@ export function PaymentCallback({
         )}
 
         {/* Footer */}
-        <p className="mt-8 text-center text-xs text-[var(--color-text-faint)]">
-          Secured by Kolekto
+        <p className="mt-8 flex items-center justify-center gap-1.5 text-xs font-medium text-[var(--color-text-muted)]">
+          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+          Secured by
+          <KolektoMark size={16} title="" />
+          Kolekto
         </p>
       </div>
     </main>

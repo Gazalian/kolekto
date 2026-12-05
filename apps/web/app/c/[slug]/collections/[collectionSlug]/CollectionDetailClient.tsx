@@ -12,7 +12,7 @@ import type {
   MemberGroup,
   Obligation,
 } from "@kolekto/db";
-import { Badge, Banner, Button, Card, CardBody, Dialog } from "@kolekto/ui";
+import { BalanceArt, balanceTone, Badge, Banner, Button, Card, CardBody, Dialog, Eyebrow } from "@kolekto/ui";
 import { Eye, Settings } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
@@ -361,29 +361,41 @@ export function CollectionDetailClient({
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-3">
-        <Link href={`/c/${slug}/collections`} className="self-start text-xs font-medium text-[var(--color-text-muted)] hover:underline">
+      <header className="flex flex-col gap-4">
+        <Link
+          href={`/c/${slug}/collections`}
+          className="inline-flex h-8 items-center gap-1 self-start rounded-[var(--radius-pill)] px-2.5 text-xs font-semibold text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+        >
           ← Collections
         </Link>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">{collection.name}</h1>
+        <div className="k-rise flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-2">
+            <Eyebrow>{CATEGORY_LABEL[collection.category] ?? collection.category}</Eyebrow>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="min-w-0 break-words text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">
+                {collection.name}
+              </h1>
               <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>
             </div>
             {collection.description && (
               <p className="line-clamp-2 max-w-2xl text-sm text-[var(--color-text-muted)]">{collection.description}</p>
             )}
-            <p className="text-xs text-[var(--color-text-faint)]">
+            <ul className="mt-1 flex flex-wrap gap-1.5" aria-label="About this collection">
               {[
-                CATEGORY_LABEL[collection.category] ?? collection.category,
                 AMOUNT_MODEL_LABEL[collection.amount_model],
                 `Created ${formatDate(collection.created_at)}`,
                 collection.deadline_at ? `Closes ${formatDate(collection.deadline_at)}` : null,
               ]
                 .filter(Boolean)
-                .join(" · ")}
-            </p>
+                .map((fact) => (
+                  <li
+                    key={fact}
+                    className="rounded-[var(--radius-pill)] bg-[var(--color-surface-sunken)] px-3 py-1 text-xs font-semibold text-[var(--color-text-muted)]"
+                  >
+                    {fact}
+                  </li>
+                ))}
+            </ul>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {permissions.canShare && (
@@ -411,7 +423,7 @@ export function CollectionDetailClient({
               ))}
             <Link
               href={`/c/${slug}/collections/${collection.slug}/preview`}
-              className="inline-flex h-10 items-center gap-1.5 rounded-[var(--radius-md)] px-3 text-sm font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[var(--radius-pill)] px-3.5 text-sm font-semibold text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
               title="See the page as a contributor sees it"
             >
               <Eye className="h-4 w-4" aria-hidden="true" />
@@ -471,7 +483,10 @@ export function CollectionDetailClient({
       ) : (
       <>
       {/* Scrolls sideways on a phone rather than widening the page. */}
-      <nav className="flex gap-1 overflow-x-auto border-b border-[var(--color-border)] [contain:inline-size]" aria-label="Collection sections">
+      <nav
+        className="k-scroll-x -mx-4 flex gap-1 overflow-x-auto px-4 [contain:inline-size] sm:mx-0 sm:max-w-full sm:self-start sm:rounded-[var(--radius-pill)] sm:bg-[var(--color-surface-sunken)] sm:p-1 sm:[contain:none]"
+        aria-label="Collection sections"
+      >
         {tabs.map((option) => (
           <button
             key={option.key}
@@ -480,8 +495,8 @@ export function CollectionDetailClient({
             aria-current={tab === option.key ? "page" : undefined}
             className={
               tab === option.key
-                ? "-mb-px shrink-0 whitespace-nowrap border-b-2 border-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-text)]"
-                : "-mb-px shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                ? "inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-[var(--radius-pill)] bg-[var(--color-primary)] px-4 text-sm font-bold text-[var(--color-primary-fg)] shadow-[var(--shadow-sm)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                : "inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-[var(--radius-pill)] bg-[var(--color-surface-sunken)] px-4 text-sm font-semibold text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] sm:bg-transparent sm:hover:bg-[var(--color-surface)]"
             }
           >
             {option.label}
@@ -504,9 +519,9 @@ export function CollectionDetailClient({
                 !money || !overview.pendingKobo || overview.pendingKobo === "0"
                   ? null
                   : money.settlement.scheduledKobo === "0" && money.settlement.awaitingProviderKobo !== "0"
-                    ? "Successfully received. T+1 has passed; waiting for a Kolekto check of the payment before it can be withdrawn"
+                    ? "Received and settled. Waiting for a Kolekto check before it can be withdrawn"
                     : money.settlement.nextReleaseAt
-                      ? `Successfully received. Becomes available automatically after T+1 — next from ${watText(money.settlement.nextReleaseAt)}`
+                      ? `Received. Becomes available automatically once settled — next from ${watText(money.settlement.nextReleaseAt)}`
                       : null
               }
               withdrawAction={
@@ -545,12 +560,24 @@ export function CollectionDetailClient({
           )}
 
           {money && activeWithdrawals.length > 0 && (
-            <Card>
-              <CardBody className="flex flex-col gap-2">
-                <h2 className="text-sm font-semibold text-[var(--color-text)]">Withdrawals in progress</h2>
+            // Money on its way to the bank: the sky "in transit" tone, as on the overview.
+            <section
+              aria-labelledby="withdrawals-in-progress-heading"
+              className={`k-rise relative isolate flex flex-col gap-3 overflow-hidden rounded-[var(--radius-xl)] p-4 sm:p-5 ${balanceTone("transit").tile}`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 id="withdrawals-in-progress-heading" className="text-[15px] font-extrabold tracking-[-0.01em]">
+                    Withdrawals in progress
+                  </h2>
+                  <p className={`text-xs ${balanceTone("transit").muted}`}>On the way to the bank account</p>
+                </div>
+                <BalanceArt kind="transit" className="-my-1 h-14 w-14" />
+              </div>
+              <div className="rounded-[var(--radius-lg)] bg-[var(--color-surface)] p-3 shadow-[var(--shadow-sm)] sm:p-4">
                 <WithdrawalsList slug={slug} collectionSlug={collection.slug} withdrawals={activeWithdrawals} onChanged={reloadMoney} />
-              </CardBody>
-            </Card>
+              </div>
+            </section>
           )}
 
           {overview && status !== "draft" && (
@@ -731,8 +758,8 @@ export function CollectionDetailClient({
                   onClick={() => setPeopleView(option.key)}
                   className={
                     peopleView === option.key
-                      ? "rounded-full border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-fg)]"
-                      : "rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                      ? "rounded-[var(--radius-pill)] border border-[var(--color-primary)] bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-primary-fg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                      : "rounded-[var(--radius-pill)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
                   }
                 >
                   {option.label}
@@ -851,7 +878,7 @@ export function CollectionDetailClient({
               <div className="flex flex-col gap-3 border-t border-[var(--color-border)] p-4">
                 <p className="text-xs text-[var(--color-text-muted)]">
                   Every movement between your balances, newest first. A successful payment lands in the pending balance
-                  and Kolekto moves it to the available balance automatically after T+1.
+                  and Kolekto moves it to the available balance automatically once it settles.
                   {money && (money.reconciliationFailures.length === 0
                     ? " ✓ Every figure traces to the ledger."
                     : ` Kolekto is checking this collection's figures (${money.reconciliationFailures.join(", ")}).`)}

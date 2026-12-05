@@ -1,9 +1,10 @@
 import "server-only";
 
 import fontkit from "@pdf-lib/fontkit";
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, type PDFFont, type PDFPage } from "pdf-lib";
 
 import type { FormattedReceipt } from "../payments/receipt-format.ts";
+import { drawKolektoLockup, PDF_BRAND } from "./brand.ts";
 import { drawable, loadFont } from "./report.ts";
 
 /**
@@ -18,9 +19,12 @@ import { drawable, loadFont } from "./report.ts";
 const A4_W = 595.28;
 const A4_H = 841.89;
 const MARGIN = 56;
-const INK = rgb(0.07, 0.07, 0.09);
-const MUTED = rgb(0.42, 0.44, 0.5);
-const RULE = rgb(0.8, 0.82, 0.86);
+// Brand palette (lib/pdf/brand.ts): deep ink text, stone secondary, warm rules.
+const INK = PDF_BRAND.ink;
+const MUTED = PDF_BRAND.muted;
+const RULE = PDF_BRAND.rule;
+/** Height of the cream header band. */
+const BAND_H = 92;
 
 interface Fonts {
   readonly regular: PDFFont;
@@ -59,9 +63,12 @@ export async function renderReceiptPdf(receipt: FormattedReceipt): Promise<Uint8
   const width = contentRight - MARGIN;
   let y = A4_H - MARGIN;
 
-  text(page, "Kolekto", MARGIN, y - 4, 12, fonts.bold, MUTED);
-  right(page, receipt.title.toUpperCase(), contentRight, y - 4, 12, fonts.bold, MUTED);
-  y -= 40;
+  // Cream header band with the logo, then an emerald hairline (brand guide 7.7).
+  page.drawRectangle({ x: 0, y: A4_H - BAND_H, width: A4_W, height: BAND_H, color: PDF_BRAND.band });
+  page.drawLine({ start: { x: 0, y: A4_H - BAND_H }, end: { x: A4_W, y: A4_H - BAND_H }, thickness: 1.2, color: PDF_BRAND.emerald });
+  drawKolektoLockup(page, MARGIN, A4_H - 30, 32, fonts.bold);
+  right(page, receipt.title.toUpperCase(), contentRight, A4_H - 52, 11, fonts.bold, PDF_BRAND.evergreen);
+  y = A4_H - BAND_H - 44;
 
   text(page, fit(fonts.bold, 20, receipt.collectionName, width), MARGIN, y, 20, fonts.bold);
   y -= 22;
@@ -105,6 +112,7 @@ export async function renderReceiptPdf(receipt: FormattedReceipt): Promise<Uint8
 
   y -= 20;
   text(page, fit(fonts.regular, 9, receipt.note, width), MARGIN, y, 9, fonts.regular, MUTED);
+  text(page, fit(fonts.regular, 9, `Recorded for ${receipt.communityName}.`, width), MARGIN, MARGIN + 13, 9, fonts.regular, MUTED);
   text(page, "Issued by Kolekto on behalf of the organiser named above.", MARGIN, MARGIN, 9, fonts.regular, MUTED);
 
   pdf.setTitle(drawable(`${receipt.title} ${receipt.reference}`));

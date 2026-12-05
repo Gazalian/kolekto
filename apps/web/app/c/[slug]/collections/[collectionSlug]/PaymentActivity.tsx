@@ -14,6 +14,7 @@ import {
   WITHDRAWAL_STATUS_LABEL,
   type ActivityFilterKey,
 } from "./money-view.ts";
+import { StatusBadge } from "../../../../../components/StatusBadge.tsx";
 
 /**
  * Who paid, how much, and what happened — from app.collection_payment_activity
@@ -68,11 +69,11 @@ function useActivity(slug: string, collectionSlug: string, filter: ActivityFilte
 
 /** The status badge for a row: the payment's status, or the withdrawal's. */
 function rowBadge(row: ActivityRowView) {
-  const entry =
-    row.kind === "payment"
-      ? PAYMENT_STATUS_LABEL[row.paymentStatus ?? "pending"]
-      : WITHDRAWAL_STATUS_LABEL[row.withdrawalStatus ?? "requested"];
-  return entry ? <Badge tone={entry.tone}>{entry.label}</Badge> : null;
+  return row.kind === "payment" ? (
+    <StatusBadge domain="payment" value={row.paymentStatus ?? "pending"} variant="dot" />
+  ) : (
+    <StatusBadge domain="withdrawal" value={row.withdrawalStatus ?? "requested"} variant="dot" />
+  );
 }
 
 export function ActivityRows({ rows, onOpen }: { rows: ActivityRowView[]; onOpen: (row: ActivityRowView) => void }) {
@@ -280,7 +281,7 @@ function PaymentDetail({ row, onClose }: { row: ActivityRowView; onClose: () => 
               <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Withdrawal</h3>
               <p className="text-[var(--color-text)]">{eligibility}</p>
               <p className="text-xs text-[var(--color-text-muted)]">
-                This payment is successful. T+1 only decides when its money can be withdrawn; Kolekto moves it to your
+                This payment is received. Settlement only decides when its money can be withdrawn; Kolekto moves it to your
                 available balance automatically.
               </p>
             </section>

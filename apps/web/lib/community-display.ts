@@ -7,6 +7,12 @@
  */
 
 import type { BadgeTone } from "@kolekto/ui";
+import { type StatusDomain, statusView } from "./status-display.ts";
+
+function labelTone(domain: StatusDomain, value: string): { label: string; tone: BadgeTone } {
+  const { label, tone } = statusView(domain, value);
+  return { label, tone };
+}
 
 const ROLE_LABEL: Record<string, string> = {
   owner: "Owner",
@@ -48,35 +54,27 @@ export function communityTypeLabel(type: string): string {
 
 /** `communities.verification_status` → a label and tone. The status itself only ever comes from the database. */
 export function communityVerification(status: string): { label: string; tone: BadgeTone } {
-  switch (status) {
-    case "verified":
-      return { label: "Verified", tone: "success" };
-    case "pending":
-      return { label: "In review", tone: "info" };
-    case "rejected":
-      return { label: "Not approved", tone: "danger" };
-    case "expired":
-      return { label: "Verification lapsed", tone: "warning" };
-    default:
-      return { label: "Not verified", tone: "neutral" };
-  }
+  return labelTone("communityVerification", verificationKey(status));
+}
+
+/** Any status the database adds later reads as "Not verified" until it is named here. */
+export function verificationKey(status: string | null | undefined): string {
+  return status && ["verified", "pending", "rejected", "expired"].includes(status) ? status : "none";
 }
 
 /** `users.identity_level` → what the profile says about personal verification. */
 export function identityLevelView(level: string): { label: string; tone: BadgeTone; description: string } {
   switch (level) {
     case "identity_verified":
-      return { label: "Identity verified", tone: "success", description: "Kolekto has verified your identity." };
+      return { ...labelTone("identity", level), description: "Kolekto has verified your identity." };
     case "contact_verified":
       return {
-        label: "Email confirmed",
-        tone: "info",
+        ...labelTone("identity", level),
         description: "Your email address is confirmed. Identity checks are not available yet.",
       };
     default:
       return {
-        label: "Not verified",
-        tone: "neutral",
+        ...labelTone("identity", "none"),
         description: "Confirm your email address to start.",
       };
   }

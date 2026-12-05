@@ -1,10 +1,28 @@
 import type { AuditLog, Community } from "@kolekto/db";
-import { Badge, EmptyState, Table, Tbody, Td, Th, Thead, Tr } from "@kolekto/ui";
+import { Badge, EmptyState, Illustration, type MedallionTone, PageHeader, Timeline, TimelineItem } from "@kolekto/ui";
+import { Activity, Building2, Landmark, Layers, ShieldCheck, UserRound, Wallet } from "lucide-react";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { formatDistanceToNow } from "../../../../lib/format.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 export const metadata = { title: "Activity" };
+
+/** An icon and tone for an audit action, from its first segment ("member.created" → member). Decorative only. */
+function markFor(action: string): { icon: ReactNode; tone: MedallionTone } {
+  const area = action.split(/[._:]/)[0]?.toLowerCase() ?? "";
+  const cls = "h-4 w-4";
+  if (area.startsWith("withdraw") || area.startsWith("payout")) return { icon: <Landmark className={cls} aria-hidden="true" />, tone: "accent" };
+  if (area.startsWith("payment") || area.startsWith("contribution") || area.startsWith("ledger"))
+    return { icon: <Wallet className={cls} aria-hidden="true" />, tone: "success" };
+  if (area.startsWith("collection")) return { icon: <Layers className={cls} aria-hidden="true" />, tone: "brand" };
+  if (area.startsWith("member") || area.startsWith("invite")) return { icon: <UserRound className={cls} aria-hidden="true" />, tone: "info" };
+  if (area.startsWith("officer") || area.startsWith("role") || area.startsWith("permission"))
+    return { icon: <ShieldCheck className={cls} aria-hidden="true" />, tone: "warning" };
+  if (area.startsWith("community") || area.startsWith("verification"))
+    return { icon: <Building2 className={cls} aria-hidden="true" />, tone: "neutral" };
+  return { icon: <Activity className={cls} aria-hidden="true" />, tone: "neutral" };
+}
 
 export default async function ActivityPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -26,37 +44,47 @@ export default async function ActivityPage({ params }: { params: Promise<{ slug:
   const logs = (data ?? []) as AuditLog[];
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-xl font-semibold text-[var(--color-text)]">Activity</h1>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      <PageHeader
+        eyebrow="The record"
+        title="Activity"
+        description="Every change to this community, with a name and a time."
+      />
 
       {logs.length === 0 ? (
-        <EmptyState title="No activity yet" description="Every change to this community will be recorded here (AUD-01)." />
+        <EmptyState
+          illustration={<Illustration name="empty-activity" width={200} />}
+          title="No activity yet"
+          description="Every change to this community will be recorded here, with a name and a time."
+        />
       ) : (
-        <Table data-responsive>
-          <Thead>
-            <Tr>
-              <Th>When</Th>
-              <Th>Who</Th>
-              <Th>Action</Th>
-              <Th>Reason</Th>
-            </Tr>
-          </Thead>
-          <Tbody>
-            {logs.map((log) => (
-              <Tr key={log.id}>
-                <Td data-label="When">{formatDistanceToNow(log.created_at)}</Td>
-                <Td data-label="Who">
-                  {log.actor_name_snapshot}
-                  {log.actor_type === "staff" && (
-                    <Badge tone="info" >Kolekto staff</Badge>
-                  )}
-                </Td>
-                <Td data-label="Action">{log.action}</Td>
-                <Td data-label="Reason">{log.reason ?? "—"}</Td>
-              </Tr>
-            ))}
-          </Tbody>
-        </Table>
+        <div className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[var(--shadow-sm)] sm:p-6">
+          <Timeline>
+            {logs.map((log, i) => {
+              const mark = markFor(log.action);
+              return (
+                <TimelineItem
+                  key={log.id}
+                  icon={mark.icon}
+                  tone={log.actor_type === "staff" ? "info" : mark.tone}
+                  last={i === logs.length - 1}
+                  time={<time dateTime={log.created_at}>{formatDistanceToNow(log.created_at)}</time>}
+                  aside={
+                    log.actor_type === "staff" ? (
+                      <Badge tone="info">Kolekto staff</Badge>
+                    ) : undefined
+                  }
+                >
+                  <span className="font-bold">{log.actor_name_snapshot}</span>{" "}
+                  <span className="rounded-[var(--radius-sm)] bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--color-text)]">
+                    {log.action}
+                  </span>
+                  {log.reason && <span className="mt-1 block text-[var(--color-text-muted)]">{log.reason}</span>}
+                </TimelineItem>
+              );
+            })}
+          </Timeline>
+        </div>
       )}
     </div>
   );

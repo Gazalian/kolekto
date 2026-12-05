@@ -7,7 +7,7 @@ import {
   type CommunityCollectionFigures,
   type CommunityOverview,
 } from "@kolekto/db";
-import { Badge, ErrorState } from "@kolekto/ui";
+import { buttonClasses, ErrorState, PageHeader } from "@kolekto/ui";
 import { Plus, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,6 +16,7 @@ import { communityTypeLabel, formatShortDate } from "../../../lib/community-disp
 import { getCommunityAccess, hasPermission } from "../../../lib/permissions.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { CollectionsPanel, MoneyPanel, RecentActivity, StatGrid, VerificationCard } from "./overview-parts.tsx";
+import { StatusBadge } from "../../../components/StatusBadge.tsx";
 
 export const metadata = { title: "Overview" };
 
@@ -60,43 +61,36 @@ export default async function CommunityOverviewPage({ params }: { params: Promis
   const canInvite = hasPermission(access, "invite.create");
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      <header className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold tracking-tight text-[var(--color-text)]">{name}</h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-[var(--color-text-muted)]">
-            {!c.is_personal && <span>{communityTypeLabel(c.type)}</span>}
-            {!c.is_personal && <span aria-hidden="true">·</span>}
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-7">
+      <PageHeader
+        eyebrow={c.is_personal ? "Your workspace" : communityTypeLabel(c.type)}
+        title={<span className="block truncate">{name}</span>}
+        meta={
+          <>
             <span>Since {formatShortDate(c.created_at)}</span>
-            {c.status !== "active" && <Badge tone="warning">{c.status}</Badge>}
-          </p>
-          {c.description && (
-            <p className="mt-2 line-clamp-2 max-w-2xl text-sm text-[var(--color-text-muted)]">{c.description}</p>
-          )}
-        </div>
-        {(canCreate || canInvite) && (
-          <div className="flex shrink-0 flex-wrap gap-2">
-            {canInvite && !c.is_personal && (
-              <Link
-                href={`/c/${slug}/members`}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-bg)]"
-              >
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
-                Invite members
-              </Link>
-            )}
-            {canCreate && (
-              <Link
-                href={`/c/${slug}/collections/new`}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-strong)]"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New collection
-              </Link>
-            )}
-          </div>
-        )}
-      </header>
+            {c.status !== "active" && <StatusBadge domain="community" value={c.status} />}
+          </>
+        }
+        description={c.description ? <span className="line-clamp-2">{c.description}</span> : undefined}
+        actions={
+          canCreate || canInvite ? (
+            <>
+              {canInvite && !c.is_personal && (
+                <Link href={`/c/${slug}/members`} className={buttonClasses({ variant: "secondary" })}>
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  Invite members
+                </Link>
+              )}
+              {canCreate && (
+                <Link href={`/c/${slug}/collections/new`} className={buttonClasses()}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  New collection
+                </Link>
+              )}
+            </>
+          ) : undefined
+        }
+      />
 
       {!c.is_personal && (
         <VerificationCard
@@ -118,7 +112,7 @@ export default async function CommunityOverviewPage({ params }: { params: Promis
             canSeeMembers={hasPermission(access, "member.view_contact")}
           />
           <MoneyPanel overview={overview} />
-          <div className="grid gap-6 xl:grid-cols-5">
+          <div className="grid gap-7 xl:grid-cols-5">
             <div className="xl:col-span-3">
               <CollectionsPanel slug={slug} figures={figures} canCreate={canCreate} />
             </div>

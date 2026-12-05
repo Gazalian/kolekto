@@ -147,8 +147,8 @@ export function FindYourself({
   );
 }
 
-const CARD = "flex flex-col gap-4 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5";
-const HEADING = "text-base font-semibold text-[var(--color-text)] focus:outline-none";
+const CARD = "k-rise flex flex-col gap-5";
+const HEADING = "text-[22px] font-extrabold leading-7 tracking-[-0.03em] text-[var(--color-text)] focus:outline-none";
 
 /** Screen 1. Presentational: state lives in FindYourself. */
 export function MembershipIdEntry({
@@ -231,7 +231,7 @@ export function ConfirmMemberDetails({
         Are these your details?
       </h2>
 
-      <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
+      <div className="flex flex-col gap-2 rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] p-4">
         <p className="text-lg font-semibold break-words text-[var(--color-text)]">{summary.fullName}</p>
         <dl className="flex flex-col gap-1 text-sm">
           <div className="flex flex-wrap justify-between gap-x-3">

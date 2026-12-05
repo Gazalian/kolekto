@@ -17,7 +17,7 @@ import { identifyWithMembershipId } from "./helpers/membership-id.ts";
  * signed out, through the local fake checkout page (KOLEKTO_ENV=local only).
  *
  *   public page → order → Continue → fee review → Pay ₦… → fake checkout →
- *   "Pay successfully" → callback "Payment Successful"
+ *   "Pay successfully" → callback "Received"
  *
  * and the database agrees: one completed attempt, exactly one contribution
  * with the frozen amounts, stock converted, the obligation paid, the attendee
@@ -142,7 +142,7 @@ for (const name of FLOW_NAMES) {
 
     await page.getByRole("button", { name: "Pay successfully" }).click();
     await expect(page).toHaveURL(new RegExp(`/payment/callback\\?(trxref=${reference}&)?reference=${reference}$`));
-    await expect(page.getByRole("heading", { name: "Payment Successful" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Received", exact: true })).toBeVisible();
 
     // The receipt shows on the page and downloads as a PDF (20261116100000).
     await expect(page.getByText(reference, { exact: true })).toBeVisible();
@@ -168,7 +168,7 @@ for (const name of FLOW_NAMES) {
 
     // Coming back to the callback (a refresh, a second tab) confirms the same payment, never a second one.
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Payment Successful" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Received", exact: true })).toBeVisible();
     const again = await attemptState(reference);
     expect(again.contributions.map((c) => c.id)).toEqual([contribution!.id]);
 
@@ -181,8 +181,8 @@ test("a declined card records no contribution and gives the stock back", async (
 
   await page.getByRole("button", { name: "Card declined" }).click();
   await expect(page).toHaveURL(new RegExp(`/payment/callback\\?(trxref=${reference}&)?reference=${reference}$`));
-  await expect(page.getByRole("heading", { name: "Payment Failed" })).toBeVisible();
-  await expect(page.getByText("Your payment was not successful. Please try again.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment did not go through" })).toBeVisible();
+  await expect(page.getByText("Your bank did not confirm this payment, so it was not applied. Try again.")).toBeVisible();
 
   const state = await attemptState(reference);
   expect(state.status).toBe("failed");
@@ -199,7 +199,7 @@ test("a cancelled payment records no contribution and stays pending during its h
   await expect(page).toHaveURL(new RegExp(`/payment/callback\\?(trxref=${reference}&)?reference=${reference}$`));
   // Abandoned inside the 30-minute hold is pending, not failed (20261114110000):
   // the payer may still finish. The sweep marks it abandoned after the hold.
-  await expect(page.getByRole("heading", { name: "Payment Pending" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Not received yet" })).toBeVisible();
 
   const state = await attemptState(reference);
   expect(state.status).toBe("initialized");

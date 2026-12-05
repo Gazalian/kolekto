@@ -1,87 +1,87 @@
+import { buttonClasses, KolektoMark, Money, Perforation } from "@kolekto/ui";
+import { Check, Download } from "lucide-react";
 import type { FormattedReceipt } from "../../../../lib/payments/receipt-format.ts";
 
+/**
+ * The receipt as a paper slip: torn edges top and bottom, a perforation
+ * between who-paid and what-was-paid, the reference in mono. Every figure is
+ * shown once, exactly as the formatter wrote it.
+ */
 export function ReceiptView({ receipt, pdfHref }: { receipt: FormattedReceipt; pdfHref: string }) {
   return (
-    <section
-      aria-labelledby="receipt-title"
-      className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[var(--shadow-sm)] sm:p-6"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-faint)]">{receipt.title}</p>
-          <h2 id="receipt-title" className="mt-0.5 text-base font-semibold text-[var(--color-text)]">
-            {receipt.collectionName}
-          </h2>
-          <p className="text-sm text-[var(--color-text-muted)]">{receipt.communityName}</p>
-        </div>
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-success-bg)]">
-          <svg className="h-4.5 w-4.5 text-[var(--color-success)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-        </div>
-      </div>
-
-      <dl className="mt-5 flex flex-col gap-0.5 text-sm">
-        <div className="flex justify-between gap-3 py-1.5">
-          <dt className="text-[var(--color-text-muted)]">Reference</dt>
-          <dd className="break-all text-right font-mono text-xs text-[var(--color-text)]">{receipt.reference}</dd>
-        </div>
-        <div className="flex justify-between gap-3 py-1.5">
-          <dt className="text-[var(--color-text-muted)]">Date</dt>
-          <dd className="text-right text-[var(--color-text)]">{receipt.paidOn}</dd>
-        </div>
-        {receipt.payer.map((row) => (
-          <div key={row.label} className="flex justify-between gap-3 py-1.5">
-            <dt className="text-[var(--color-text-muted)]">{row.label}</dt>
-            <dd className="break-all text-right text-[var(--color-text)]">{row.value}</dd>
+    <div className="k-rise [filter:drop-shadow(0_1px_1px_rgb(15_76_58/0.06))_drop-shadow(0_10px_24px_rgb(15_76_58/0.10))]">
+      <section aria-labelledby="receipt-title" className="k-slip bg-[var(--color-surface)] px-5 pb-9 pt-9 sm:px-7">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
+              <KolektoMark size={16} title="" />
+              {receipt.title}
+            </p>
+            <h2 id="receipt-title" className="mt-3 text-[20px] font-extrabold leading-6 tracking-[-0.025em] text-[var(--color-text)]">
+              {receipt.collectionName}
+            </h2>
+            <p className="mt-0.5 text-sm text-[var(--color-text-muted)]">{receipt.communityName}</p>
           </div>
-        ))}
-      </dl>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-success-bg)] text-[var(--color-success)]">
+            <Check className="h-5 w-5" strokeWidth={2.75} aria-hidden="true" />
+          </span>
+        </div>
 
-      <div className="mt-4 border-t border-[var(--color-border)]" />
-
-      <ul className="mt-3 flex flex-col gap-0.5 text-sm">
-        {receipt.items.map((item, i) => (
-          <li key={i} className="flex justify-between gap-3 py-1.5">
-            <span className="text-[var(--color-text)]">{item.description}</span>
-            <span className="tabular-nums text-[var(--color-text)]">{item.amount}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="mt-3 border-t border-[var(--color-border)]" />
-
-      <dl className="mt-3 flex flex-col gap-0.5 text-sm">
-        {receipt.amounts.map((row) => (
-          <div key={row.label} className="flex justify-between gap-3 py-1.5">
-            <dt className={row.emphasis ? "font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}>
-              {row.label}
-            </dt>
-            <dd className={`tabular-nums ${row.emphasis ? "font-semibold text-[var(--color-text)]" : "text-[var(--color-text)]"}`}>
-              {row.value}
-            </dd>
+        <dl className="mt-5 flex flex-col text-sm">
+          <div className="flex flex-col gap-1.5 rounded-[var(--radius-md)] border-2 border-dashed border-[var(--color-border-strong)] px-3.5 py-2.5">
+            <dt className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--color-text-muted)]">Reference</dt>
+            <dd className="break-all font-mono text-[13px] font-semibold tracking-[0.04em] text-[var(--color-text)]">{receipt.reference}</dd>
           </div>
-        ))}
-      </dl>
+          <div className="flex justify-between gap-3 pb-1.5 pt-3">
+            <dt className="text-[var(--color-text-muted)]">Date</dt>
+            <dd className="text-right font-medium text-[var(--color-text)]">{receipt.paidOn}</dd>
+          </div>
+          {receipt.payer.map((row) => (
+            <div key={row.label} className="flex justify-between gap-3 py-1.5">
+              <dt className="text-[var(--color-text-muted)]">{row.label}</dt>
+              <dd className="break-all text-right font-medium text-[var(--color-text)]">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
 
-      {receipt.note && (
-        <p className="mt-4 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--color-text-muted)]">
-          {receipt.note}
-        </p>
-      )}
+        <Perforation ground="var(--color-bg)" className="-mx-5 my-4 sm:-mx-7" />
 
-      <a
-        href={pdfHref}
-        download
-        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--color-primary-fg)] no-underline hover:bg-[var(--color-primary-strong)]"
-      >
-        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" y1="15" x2="12" y2="3" />
-        </svg>
-        Download receipt (PDF)
-      </a>
-    </section>
+        <ul className="flex flex-col text-sm">
+          {receipt.items.map((item, i) => (
+            <li key={i} className="flex justify-between gap-3 py-1.5">
+              <span className="text-[var(--color-text)]">{item.description}</span>
+              <span className="shrink-0 tabular-nums font-medium text-[var(--color-text)]">{item.amount}</span>
+            </li>
+          ))}
+        </ul>
+
+        <dl className="mt-2 flex flex-col border-t border-dashed border-[var(--color-border-strong)] pt-2 text-sm">
+          {receipt.amounts.map((row) =>
+            row.emphasis ? (
+              <div key={row.label} className="mt-2 flex items-end justify-between gap-3 rounded-[var(--radius-md)] bg-[var(--color-success-bg)] px-3.5 py-3">
+                <dt className="pb-1 font-bold text-[var(--color-text)]">{row.label}</dt>
+                <dd className="text-[var(--color-primary-strong)]">
+                  <Money value={row.value} size="lg" weight="extrabold" />
+                </dd>
+              </div>
+            ) : (
+              <div key={row.label} className="flex justify-between gap-3 py-1.5">
+                <dt className="text-[var(--color-text-muted)]">{row.label}</dt>
+                <dd className="tabular-nums text-[var(--color-text)]">{row.value}</dd>
+              </div>
+            ),
+          )}
+        </dl>
+
+        {receipt.note && (
+          <p className="mt-4 text-xs leading-relaxed text-[var(--color-text-muted)]">{receipt.note}</p>
+        )}
+
+        <a href={pdfHref} download className={buttonClasses({ size: "lg", className: "mt-5 w-full no-underline" })}>
+          <Download className="h-4 w-4" aria-hidden="true" />
+          Download receipt (PDF)
+        </a>
+      </section>
+    </div>
   );
 }

@@ -10,5 +10,7 @@ export const config = {
   // ingestion) are not routed through session-refresh middleware: a webhook
   // carries no Supabase cookie and the middleware would otherwise redirect
   // the request to /login, breaking signature-authenticated ingestion.
-  matcher: ["/((?!api/webhooks|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  // Brand files (icons, the web app manifest, logo and pattern SVGs) are
+  // static and public, so they skip the session check too.
+  matcher: ["/((?!api/webhooks|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest)$).*)"],
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, EmptyState, ErrorState, Skeleton } from "@kolekto/ui";
+import { Button, EmptyState, ErrorState, Illustration, Skeleton } from "@kolekto/ui";
 import { Bell, Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NotificationItem, type NotificationRow } from "../../components/NotificationItem.tsx";
@@ -116,7 +116,7 @@ export function NotificationsPageClient() {
     <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-10">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--color-text)]">Notifications</h1>
+          <h1 className="text-[28px] font-extrabold leading-[1.1] tracking-[-0.035em] text-[var(--color-text)] sm:text-[34px]">Notifications</h1>
           <p className="mt-0.5 text-sm text-[var(--color-text-muted)]" aria-live="polite">
             {unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up"}
           </p>
@@ -152,7 +152,7 @@ export function NotificationsPageClient() {
         />
       ) : !hasAny ? (
         <EmptyState
-          icon={<Bell className="h-6 w-6" aria-hidden="true" />}
+          illustration={<Illustration name="empty-notifications" width={200} />}
           title="No notifications yet"
           description="Updates from your communities will appear here."
         />

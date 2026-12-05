@@ -2,7 +2,9 @@
 
 import type { User } from "@kolekto/db";
 import { Banner, Button, TextField } from "@kolekto/ui";
+import { KeyRound, UserRound } from "lucide-react";
 import { useActionState } from "react";
+import { SectionHeader } from "./SectionHeader.tsx";
 import { setPasswordAction, updateProfileAction, type SetPasswordState, type UpdateProfileState } from "./actions.ts";
 
 const initialProfileState: UpdateProfileState = {};
@@ -13,10 +15,13 @@ export function ProfileSection({ user }: { user: User }) {
   const [state, formAction, pending] = useActionState(updateProfileAction, initialProfileState);
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="profile-heading">
-      <h2 id="profile-heading" className="text-base font-semibold text-[var(--color-text)]">
-        Personal information
-      </h2>
+    <section className="flex flex-col gap-5" aria-labelledby="profile-heading">
+      <SectionHeader
+        id="profile-heading"
+        icon={<UserRound />}
+        title="Personal information"
+        description="How Kolekto knows you in every community you belong to."
+      />
       <form action={formAction} className="flex flex-col gap-4">
         <TextField
           label="Legal name"
@@ -47,10 +52,14 @@ export function PasswordSection() {
   const [pwState, pwAction, pwPending] = useActionState(setPasswordAction, initialPasswordState);
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="password-heading">
-      <h2 id="password-heading" className="text-base font-semibold text-[var(--color-text)]">
-        Password
-      </h2>
+    <section className="flex flex-col gap-5" aria-labelledby="password-heading">
+      <SectionHeader
+        id="password-heading"
+        icon={<KeyRound />}
+        tone="info"
+        title="Password"
+        description="Use at least 8 characters."
+      />
       <form action={pwAction} className="flex flex-col gap-4">
         <TextField label="New password" name="password" type="password" autoComplete="new-password" required minLength={8} />
         <TextField label="Confirm new password" name="confirmPassword" type="password" autoComplete="new-password" required minLength={8} />

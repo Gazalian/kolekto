@@ -1,5 +1,6 @@
 "use client";
 
+import { ShieldCheck, XCircle } from "lucide-react";
 import { Badge, Banner, Button, Dialog, SelectField } from "@kolekto/ui";
 import { useState, useTransition } from "react";
 import { replaceWithdrawalApproverAction, setWithdrawalApproverAction } from "./actions.ts";
@@ -73,7 +74,7 @@ export function WithdrawalApprovers({
                   <div className="flex min-w-0 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-medium text-[var(--color-text)]">{approver.fullName}</p>
-                      <Badge tone={approver.status === "active" ? "success" : "danger"}>{approver.statusLabel}</Badge>
+                      <Badge tone={approver.status === "active" ? "success" : "danger"} icon={approver.status === "active" ? <ShieldCheck aria-hidden="true" /> : <XCircle aria-hidden="true" />}>{approver.statusLabel}</Badge>
                     </div>
                     <p className="text-xs text-[var(--color-text-muted)]">
                       {approver.roleLabel} · designated {when(approver.designatedAt)} by {approver.designatedByName}

@@ -1,5 +1,6 @@
 "use client";
 
+import { KolektoLogo } from "@kolekto/ui";
 import Link from "next/link";
 import { NotificationBell } from "./NotificationBell.tsx";
 import { NotificationProvider } from "./NotificationProvider.tsx";
@@ -29,12 +30,13 @@ export function AuthenticatedTopBar({
 }) {
   return (
     <NotificationProvider>
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 sm:px-6">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_86%,transparent)] px-4 py-3 backdrop-blur-md sm:px-6">
         <Link
           href="/communities"
-          className="text-base font-semibold tracking-tight text-[var(--color-primary)] hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+          className="rounded-[var(--radius-sm)] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
         >
-          Kolekto
+          {/* The real logo (D4), not the word typed out. */}
+          <KolektoLogo size={28} />
         </Link>
         <div className="flex items-center gap-2">
           <NotificationBell />

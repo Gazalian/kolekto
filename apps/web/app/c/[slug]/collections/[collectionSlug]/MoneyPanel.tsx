@@ -1,7 +1,7 @@
 "use client";
 
 import { fromNaira, MoneyError } from "@kolekto/domain";
-import { Badge, Banner, Button, Dialog, Spinner, TextAreaField, TextField } from "@kolekto/ui";
+import { Banner, Button, Dialog, Spinner, TextAreaField, TextField } from "@kolekto/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { formatDistanceToNow } from "../../../../../lib/format.ts";
@@ -26,10 +26,9 @@ import {
   type LedgerFilterKey,
   type PayoutAccountView,
   type WithdrawBlock,
-  WITHDRAWAL_STATUS_LABEL,
   withdrawalCodePhase,
-  withdrawalStageLabel,
 } from "./money-view.ts";
+import { WithdrawalBadge } from "../../../../../components/StatusBadge.tsx";
 
 /** A server action that never answered (network drop, server restart) must end in a message, not a spinner. */
 const ACTION_UNREACHABLE = "Kolekto could not be reached. Check your connection and try again.";
@@ -63,7 +62,6 @@ function signedNaira(value: string): string {
   return `${negative ? "−" : "+"}${nairaText(negative ? value.slice(1) : value)}`;
 }
 
-const STATUS = WITHDRAWAL_STATUS_LABEL;
 
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
@@ -115,8 +113,8 @@ export function withdrawBlockText(block: WithdrawBlock): string {
       return `A withdrawal of ${nairaText(block.amountKobo)} from this collection is already in progress. You can request another once it is finished.`;
     case "settling":
       return block.awaitingProvider
-        ? "Your payments have been received successfully. The T+1 period has passed, but these payments are waiting for a Kolekto check before they can be paid out. They become available as soon as the check is done."
-        : `Your payments have been received successfully. Some funds are still within the T+1 eligibility period and will become available automatically${
+        ? "Your payments have been received. They have settled, but they are waiting for a Kolekto check before they can be paid out. They become available as soon as the check is done."
+        : `Your payments have been received successfully. Some money is still settling (usually the next working day) and will become available automatically${
             block.nextReleaseAt ? ` (next from ${watText(block.nextReleaseAt)})` : ""
           }.`;
     case "nothing_received":
@@ -276,7 +274,7 @@ export function WithdrawDialog({
               inputMode="decimal"
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
-              hint={amountProblem ?? "Up to your available balance. Pending money becomes available automatically after T+1."}
+              hint={amountProblem ?? "Up to your available balance. Pending money becomes available automatically once it settles, usually the next working day."}
             />
             <button
               type="button"
@@ -419,6 +417,9 @@ export function WithdrawalCodeEntry({
   }, [withdrawalId]);
 
   useEffect(() => {
+    // Load the code status on mount. `refresh` only setStates after an await
+    // (the server action), so this does not cascade synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
   const { phase, canEnterCode, keepPolling } = withdrawalCodePhase(otp, now);
@@ -735,7 +736,7 @@ export function WithdrawalsList({
                   <span className="ml-1 text-xs font-normal text-[var(--color-text-muted)]">+ {nairaText(w.feeKobo)} fee</span>
                 )}
               </p>
-              <Badge tone={withdrawalStageLabel(w.stage, w.status).tone}>{withdrawalStageLabel(w.stage, w.status).label}</Badge>
+              <WithdrawalBadge stage={w.stage} status={w.status} />
             </div>
             <p className="text-xs text-[var(--color-text-muted)]">
               <span className="font-mono">{w.reference}</span> · {w.accountName} · {w.bankName} ••••{w.accountLast4} ·{" "}

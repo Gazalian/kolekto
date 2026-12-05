@@ -4,6 +4,7 @@ import { LayoutGrid, LogOut, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "./Avatar.tsx";
+import { ThemeToggle } from "./ThemeToggle.tsx";
 
 /**
  * The personal-profile entry point. The profile belongs to the person, not to
@@ -74,6 +75,7 @@ export function UserMenu({
               <LayoutGrid className="h-4 w-4 text-[var(--color-text-muted)]" aria-hidden="true" />
               Your communities
             </Link>
+            <ThemeToggle role="menuitemcheckbox" className="rounded-[var(--radius-sm)] px-3 py-2 text-sm" />
           </div>
           <form action="/logout" method="post" className="border-t border-[var(--color-border)] pt-1">
             <button type="submit" role="menuitem" className={`${item} w-full`}>
