@@ -4,22 +4,21 @@ import { Banner, Button } from "@kolekto/ui";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { removeCoverAction, uploadCoverAction } from "./actions.ts";
+import { attachCoverAction, removeCoverAction } from "./actions.ts";
 import { FramedImage } from "../../../../components/FramedImage.tsx";
+import { COLLECTION_IMAGE_ACCEPT, collectionImageProblem } from "../../../../lib/collection-image-rules.ts";
+import { transportProblem, uploadCollectionImage } from "./upload-image.ts";
 
 /**
  * The flyer on a collection's public page (§33).
  *
- * The browser only chooses a file. It holds no storage credential and writes to
- * no bucket: the bytes go to a server action, which checks the caller may edit
- * this collection, validates the file, and uploads with the service role. The
- * checks repeated here are for a quick, clear message — the server's are the
- * ones that decide.
+ * The browser holds no storage credential. Session 87: it uploads the bytes
+ * straight to storage on a one-time signed URL for a path the server chose
+ * (./upload-image.ts) — never through a server action, whose 1 MB body limit
+ * refused most photographs. The server then confirms the upload finished,
+ * inside this collection's folder, before attaching it. The checks repeated
+ * here are for a quick, clear message — the server's are the ones that decide.
  */
-
-const ACCEPT = "image/jpeg,image/png,image/webp";
-const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_BYTES = 5 * 1024 * 1024;
 
 export function CoverUploader({
   slug,
@@ -60,52 +59,63 @@ export function CoverUploader({
   // A local preview means the person sees their choice immediately instead of
   // waiting for a round trip to tell them it worked.
   const [preview, setPreview] = useState<string | null>(coverImageUrl);
+  // 0–1 while the bytes are on their way to storage; null otherwise.
+  const [progress, setProgress] = useState<number | null>(null);
 
   function choose(file: File | undefined): void {
     setError(null);
     if (!file) return;
 
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      setError("Upload a JPG, PNG or WebP image.");
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      setError("That image is larger than 5 MB. Try a smaller one.");
+    const problem = collectionImageProblem(file);
+    if (problem) {
+      setError(`That image could not be used: ${problem}.`);
       return;
     }
 
     const localUrl = URL.createObjectURL(file);
     setPreview(localUrl);
-
-    const formData = new FormData();
-    formData.append("cover", file);
+    setProgress(0);
 
     startTransition(async () => {
-      const target =
-        collectionId && collectionSlug
-          ? { id: collectionId, slug: collectionSlug }
-          : ((await ensureCollection?.()) ?? null);
-      if (!target) {
-        URL.revokeObjectURL(localUrl);
-        setPreview(coverImageUrl);
-        setError(`The ${noun} could not be saved yet — check the name, then try again.`);
-        return;
-      }
-
-      const result = await uploadCoverAction(slug, target.slug, target.id, formData);
-      URL.revokeObjectURL(localUrl);
-
-      if (result.error || !result.url) {
+      // Never let a rejection escape the transition: it would leave the
+      // control stuck, or reach the page's error boundary.
+      const fail = (message: string): void => {
         // Put the screen back to what is actually stored, so a failed upload
         // never leaves a flyer showing that nobody else can see.
+        URL.revokeObjectURL(localUrl);
         setPreview(coverImageUrl);
-        setError(result.error ?? "The image could not be uploaded.");
-        return;
-      }
+        setProgress(null);
+        setError(message);
+      };
+      try {
+        const target =
+          collectionId && collectionSlug
+            ? { id: collectionId, slug: collectionSlug }
+            : ((await ensureCollection?.()) ?? null);
+        if (!target) {
+          fail(`The ${noun} could not be saved yet — check the name, then try again.`);
+          return;
+        }
 
-      setPreview(result.url);
-      onChanged?.(result.url);
-      router.refresh();
+        const uploaded = await uploadCollectionImage(target.id, "cover", file, setProgress);
+        if ("error" in uploaded) {
+          fail(`The ${noun} was not uploaded: ${uploaded.error}. Your previous ${noun} is unchanged.`);
+          return;
+        }
+        const result = await attachCoverAction(slug, target.slug, target.id, uploaded.url);
+        if (result.error || !result.url) {
+          fail(result.error ?? "The image could not be uploaded.");
+          return;
+        }
+
+        URL.revokeObjectURL(localUrl);
+        setProgress(null);
+        setPreview(result.url);
+        onChanged?.(result.url);
+        router.refresh();
+      } catch (cause) {
+        fail(`The ${noun} was not saved: ${transportProblem(cause)}`);
+      }
     });
   }
 
@@ -145,7 +155,7 @@ export function CoverUploader({
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPT}
+        accept={COLLECTION_IMAGE_ACCEPT}
         className="sr-only"
         aria-label={`Collection ${noun}`}
         disabled={disabled || isPending || Boolean(unavailableReason)}
@@ -168,6 +178,11 @@ export function CoverUploader({
           {coverImageUrl ? `Replace ${noun}` : `Upload ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`}
         </Button>
         {unavailableReason && <span className="text-xs text-[var(--color-text-muted)]">{unavailableReason}</span>}
+        {progress !== null && (
+          <span className="text-xs text-[var(--color-text-muted)]" role="status">
+            Uploading… {Math.round(progress * 100)}%
+          </span>
+        )}
         {coverImageUrl && (
           <Button type="button" variant="ghost" size="sm" disabled={disabled || isPending} onClick={remove}>
             <Trash2 className="h-4 w-4" aria-hidden="true" /> Remove

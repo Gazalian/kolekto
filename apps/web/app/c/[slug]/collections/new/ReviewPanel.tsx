@@ -117,23 +117,35 @@ export function ReviewPanel({
             <Row
               label="Fees"
               value={
-                feeMode === "contributor_pays"
-                  ? `Added to what the contributor pays`
-                  : `Taken out of what you receive`
+                flow.key === "fundraiser"
+                  ? "Added to what the donor gives — you receive the full amount"
+                  : feeMode === "contributor_pays"
+                    ? `Added to what the contributor pays`
+                    : `Taken out of what you receive`
               }
             />
-            <Row
-              label="References"
-              value={
-                codes.enabled
-                  ? `On — ${codes.prefix || "no prefix yet"}`
-                  : "Off"
-              }
-            />
-            <Row label="Timing" value={describeTiming(flow, startsAt, deadlineAt, event)} />
-            {questions.length > 0 && (
-              <Row label="You also ask for" value={questions.map((question) => question.label).join(", ")} />
+            {/* A fundraiser issues no references (session 87), so it has no row to show. */}
+            {flow.key !== "fundraiser" && (
+              <Row
+                label="References"
+                value={
+                  codes.enabled
+                    ? `On — ${codes.prefix || "no prefix yet"}`
+                    : "Off"
+                }
+              />
             )}
+            <Row label="Timing" value={describeTiming(flow, startsAt, deadlineAt, event)} />
+            {questions.length > 0 &&
+              (flow.key === "fundraiser" ? (
+                // A campaign drafted before the rule may still carry some.
+                <Row
+                  label="Extra questions"
+                  value="A fundraiser asks none. Remove them in the draft's Settings before publishing."
+                />
+              ) : (
+                <Row label="You also ask for" value={questions.map((question) => question.label).join(", ")} />
+              ))}
           </dl>
         </CardBody>
       </Card>

@@ -8,6 +8,7 @@ import {
 import { isValidCollectionPrefix } from "@kolekto/domain";
 import { revalidatePath } from "next/cache";
 import { requireCallerContext } from "../../../../../lib/caller.ts";
+import { createClient } from "../../../../../lib/supabase/server.ts";
 
 /**
  * Configuring and issuing contributor references (M7.6 parts I, J, N).
@@ -52,6 +53,16 @@ export async function saveCodeSettingsAction(
   }
   if (input.startNumber < 1) {
     return { error: "Numbering starts at 1 or higher" };
+  }
+  // Session 87: a fundraiser never switches contributor references on.
+  // Switching them off stays possible. The database refuses it too
+  // (20261206100000, FUNDRAISER_NO_REFERENCES).
+  if (input.enabled) {
+    const supabase = await createClient();
+    const { data } = await supabase.from("collections").select("category").eq("id", input.collectionId).maybeSingle();
+    if ((data as { category: string } | null)?.category === "fundraiser") {
+      return { error: "A fundraiser does not issue contributor references." };
+    }
   }
 
   const caller = await requireCallerContext();

@@ -492,7 +492,9 @@ export function CollectionDetailClient({
             Changing a setting never changes a payment already made: amounts, fees and references on recorded payments
             stay as they were.
           </p>
-          {isManaged && (
+          {/* A fundraiser issues no references (session 87). One that had them
+              switched on before the rule still sees the panel, to switch them off. */}
+          {isManaged && (collection.category !== "fundraiser" || collection.codes_enabled) && (
             <CodeSettingsPanel
               slug={slug}
               collection={collection}
