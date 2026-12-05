@@ -1,5 +1,7 @@
 import {
   getCommunityNoticeStatus,
+  getGovernanceContact,
+  listApproverChangeRequests,
   listDelegablePermissions,
   listOfficerPermissionGrants,
   listWithdrawalApproverCandidates,
@@ -14,7 +16,7 @@ import type { ReactNode } from "react";
 import { requireCallerContext } from "../../../../lib/caller.ts";
 import { getCommunityAccess, hasPermission } from "../../../../lib/permissions.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { approverPanelState, type ApproverPanelState } from "./approver-view.ts";
+import { approverPanelState, officeLabel, personWithOffice, type ApproverChoice, type ApproverPanelState } from "./approver-view.ts";
 import { OfficerPermissionsCard, type DelegableOption, type GrantRow } from "./OfficerPermissionsCard.tsx";
 import { PublicPageControl } from "./PublicPageControl.tsx";
 import { SettingsClient } from "./SettingsClient.tsx";
@@ -57,22 +59,41 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
       : Promise.resolve<CommunityNoticeStatus | null>(null),
   ]);
 
-  // Owner only: the second-approver section (session 39). Whether the caller
-  // is an owner decides only what is SHOWN; the database refuses a non-owner.
+  // The second-approver section (session 39; 20261207100100): owners manage
+  // it, admins decide replacement requests. The caller's role decides only
+  // what is SHOWN; the database refuses anyone else.
   const currentUserId = (await supabase.auth.getUser()).data.user?.id ?? "";
-  const isOwner = ((officers ?? []) as OfficerTermWithUser[]).some((o) => o.user_id === currentUserId && o.role === "owner");
+  const officerList = (officers ?? []) as OfficerTermWithUser[];
+  const isOwner = officerList.some((o) => o.user_id === currentUserId && o.role === "owner");
+  const isAdmin = !isOwner && officerList.some((o) => o.user_id === currentUserId && o.role === "admin");
   let approvers: ApproverPanelState | null = null;
-  if (isOwner) {
+  if (!c.is_personal && (isOwner || isAdmin)) {
     try {
       const caller = await requireCallerContext();
-      const [history, candidates] = await Promise.all([
-        listWithdrawalApproverHistory(caller, c.id),
-        listWithdrawalApproverCandidates(caller, c.id),
+      const [history, candidates, contact, requests] = await Promise.all([
+        isOwner ? listWithdrawalApproverHistory(caller, c.id) : Promise.resolve([]),
+        isOwner ? listWithdrawalApproverCandidates(caller, c.id) : Promise.resolve([]),
+        getGovernanceContact(caller, c.id),
+        listApproverChangeRequests(caller, c.id),
       ]);
-      approvers = approverPanelState(history, candidates);
+      approvers = approverPanelState({ history, candidates, contact, requests, viewerUserId: currentUserId });
     } catch {
       approvers = null;
     }
+  }
+  // Any current officer may be the notification contact; one entry per person, their highest office.
+  const contactChoices: ApproverChoice[] = [];
+  if (isOwner) {
+    const rank = { owner: 0, admin: 1, treasurer: 2, collector: 3, viewer: 4 } as const;
+    const best = new Map<string, OfficerTermWithUser>();
+    for (const o of officerList) {
+      const seen = best.get(o.user_id);
+      if (!seen || rank[o.role] < rank[seen.role]) best.set(o.user_id, o);
+    }
+    for (const o of best.values()) {
+      contactChoices.push({ userId: o.user_id, label: personWithOffice(o.users?.full_name ?? "Officer", officeLabel(o.title, o.role)) });
+    }
+    contactChoices.sort((a, b) => a.label.localeCompare(b.label));
   }
 
   // Delegated permissions (Part F; M9b), shown in the Team tab only to those who
@@ -98,7 +119,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
         slug={slug}
         communityId={c.id}
         published={c.public_page_published_at !== null}
-        contactVisible={c.public_contact_visible}
+        missingContacts={missingPublicContacts(c)}
         verified={c.verification_status === "verified"}
       />
     ) : null;
@@ -116,9 +137,20 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
       noticeStatus={noticeStatus}
       currentUserId={currentUserId}
       isOwner={isOwner}
+      isAdmin={isAdmin}
       approvers={approvers}
+      contactChoices={contactChoices}
       publicPage={publicPage}
       officerPermissions={permissionsCard}
     />
   );
+}
+
+/** 20261207100000: the contact details a public page needs before it can be published. */
+function missingPublicContacts(c: Community): string[] {
+  const missing: string[] = [];
+  if (!c.contact_email) missing.push("email");
+  if (!c.contact_phone_e164) missing.push("phone");
+  if (!c.contact_whatsapp_e164) missing.push("WhatsApp number");
+  return missing;
 }

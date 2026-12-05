@@ -83,6 +83,7 @@ export function FeeConfigurator({
   organiserNoun = "You",
   disabled = false,
   maxExamples,
+  fixedBearer = false,
 }: {
   bearer: FeeBearerChoice;
   onBearerChange: (bearer: FeeBearerChoice) => void;
@@ -100,6 +101,13 @@ export function FeeConfigurator({
    * would otherwise mean six example cards under them on a phone.
    */
   maxExamples?: number;
+  /**
+   * Session 87: the policy is not the organiser's to choose (a fundraiser —
+   * the donor always pays the fees). No choice is offered; `bearer` is shown
+   * as a statement, and the examples and estimate below still come from the
+   * same `calculateFees`, so the figures are the ones a donor will see.
+   */
+  fixedBearer?: boolean;
 }) {
   const [showEstimate, setShowEstimate] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -115,6 +123,16 @@ export function FeeConfigurator({
 
   return (
     <div className="flex flex-col gap-4">
+      {fixedBearer ? (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-medium text-[var(--color-text)]">Payment fees</p>
+          <p className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 text-sm text-[var(--color-text)]">
+            {bearer === "contributor_pays"
+              ? `Each ${contributionNoun} is the amount the supporter chooses plus applicable fees, so you receive the full amount they gave.`
+              : `Applicable fees are deducted from each ${contributionNoun}.`}
+          </p>
+        </div>
+      ) : (
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium text-[var(--color-text)]">Who should cover payment fees?</legend>
 
@@ -164,6 +182,7 @@ export function FeeConfigurator({
           </span>
         </label>
       </fieldset>
+      )}
 
       {priced.length === 0 ? (
         <p className="text-xs text-[var(--color-text-muted)]">
@@ -228,10 +247,12 @@ export function FeeConfigurator({
         </div>
       )}
 
-      <Banner tone="info">
-        This choice is saved with the {contributionNoun === "donation" ? "campaign" : "collection"} as your fee
-        policy. Nothing has been charged and nothing will be until online payment is switched on.
-      </Banner>
+      {!fixedBearer && (
+        <Banner tone="info">
+          This choice is saved with the {contributionNoun === "donation" ? "campaign" : "collection"} as your fee
+          policy. Nothing has been charged and nothing will be until online payment is switched on.
+        </Banner>
+      )}
     </div>
   );
 }

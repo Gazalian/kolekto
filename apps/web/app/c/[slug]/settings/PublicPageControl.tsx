@@ -8,41 +8,45 @@ import { setCommunityPublicPageAction } from "./actions.ts";
 
 /**
  * Owner-only switch for the public community page at /[slug] (D-J). The page
- * shows the community's name, type, location, description, verification
- * status and only the collections set to "Listed publicly". Whether the caller
+ * shows the community's picture, name, type, location, description,
+ * verification status, contact email, phone and WhatsApp, and only the
+ * collections set to "Listed publicly".
+ *
+ * 20261207100000: the contact details always show on a published page, so
+ * there is no switch for them; publishing needs all three. Whether the caller
  * is the owner decides only that this is rendered; the database refuses
- * anyone else.
+ * anyone else, and refuses to publish without the contacts.
  */
 export function PublicPageControl({
   slug,
   communityId,
   published,
-  contactVisible,
+  missingContacts,
   verified,
 }: {
   slug: string;
   communityId: string;
   published: boolean;
-  contactVisible: boolean;
+  /** Saved contact details still missing ("email", "phone", "WhatsApp number"). */
+  missingContacts: string[];
   verified: boolean;
 }) {
   const [isPublished, setPublished] = useState(published);
-  const [showContact, setShowContact] = useState(contactVisible);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const missing = missingContacts.length > 0;
 
-  function save(nextPublished: boolean, nextContact: boolean) {
+  function save(nextPublished: boolean) {
     setError(null);
     setSaved(false);
     startTransition(async () => {
-      const result = await setCommunityPublicPageAction(slug, communityId, nextPublished, nextContact);
+      const result = await setCommunityPublicPageAction(slug, communityId, nextPublished);
       if (result.error) {
         setError(result.error);
         return;
       }
       setPublished(nextPublished);
-      setShowContact(nextContact);
       setSaved(true);
     });
   }
@@ -59,8 +63,9 @@ export function PublicPageControl({
           </h2>
           <p className="mt-1 max-w-xl text-sm text-[var(--color-text-muted)]">
             A page anyone can open at <span className="font-mono text-[var(--color-text)]">/{slug}</span>, showing this
-            community and the collections you set to <strong>Listed publicly</strong>. Link-only collections stay off
-            it. Members, officers, bank details and balances are never shown.
+            community, its contact email, phone and WhatsApp number, and the collections you set to{" "}
+            <strong>Listed publicly</strong>. Link-only collections stay off it. Members, officers, bank details and
+            balances are never shown.
           </p>
         </div>
         {isPublished && (
@@ -81,15 +86,13 @@ export function PublicPageControl({
         </p>
       )}
 
-      <label className="flex items-center gap-2 text-sm text-[var(--color-text)]">
-        <input
-          type="checkbox"
-          checked={showContact}
-          disabled={isPending}
-          onChange={(event) => save(isPublished, event.target.checked)}
-        />
-        Show the community&apos;s contact email and phone on the page
-      </label>
+      {missing && (
+        <Banner tone={isPublished ? "warning" : "info"}>
+          {isPublished
+            ? `This page was published before contact details were required. Add the community's ${listOf(missingContacts)} in the profile above so visitors can reach you.`
+            : `Add the community's ${listOf(missingContacts)} in the profile above, save, then publish.`}
+        </Banner>
+      )}
 
       {error && <Banner tone="danger">{error}</Banner>}
       {saved && !error && <p className="text-xs text-[var(--color-success)]">Saved.</p>}
@@ -99,12 +102,17 @@ export function PublicPageControl({
           type="button"
           variant={isPublished ? "secondary" : "primary"}
           size="sm"
-          disabled={isPending}
-          onClick={() => save(!isPublished, showContact)}
+          disabled={isPending || (!isPublished && missing)}
+          onClick={() => save(!isPublished)}
         >
           {isPublished ? "Unpublish page" : "Publish page"}
         </Button>
       </div>
     </section>
   );
+}
+
+function listOf(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

@@ -5,7 +5,8 @@
 --   · only the OWNER can publish: admin, outsider and anon are refused
 --   · a personal workspace cannot publish
 --   · the public read returns whitelisted identity fields; contact details
---     only when the owner turned them on; verification status as stored
+--     always (20261207100000: email, phone, WhatsApp; required to publish);
+--     verification status as stored
 --   · only visibility = 'public' collections in active / paused / closed are
 --     listed; link-only, members-only, drafts and archived never are
 --   · unpublishing removes the page again; every change is audited
@@ -18,7 +19,7 @@
 
 begin;
 set local search_path to extensions, public, app, pg_catalog;
-select plan(35);
+select plan(34);
 
 insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at) values
   ('a7410000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'owner@public74.example.test', now()),
@@ -85,23 +86,31 @@ select is((select count(*)::int from app.get_public_community_collections('publi
   'and lists no collections, even listed ones');
 
 -- ── Who may publish ─────────────────────────────────────────────────────────
-select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true, false) $$,
+select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
   '42501', null, 'anon cannot publish a page');
 
 set local role authenticated;
 select pg_temp.as_user(2);
-select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true, false) $$,
+select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
   '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an admin officer cannot publish (owner only)');
 select pg_temp.as_user(9);
-select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true, false) $$,
+select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
   '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an outsider cannot publish');
-select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-0000000000ff', true, false) $$,
+select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-0000000000ff', true) $$,
   '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an unknown community is refused the same way');
 
 select pg_temp.as_user(1);
-select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000c', true, false) $$,
+select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000c', true) $$,
   'P0001', 'NOT_ALLOWED: a personal workspace has no public community page', 'a personal workspace cannot publish');
-select lives_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true, false) $$,
+-- 20261207100000: publishing needs the community's email, phone and WhatsApp.
+select throws_like($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
+  'PUBLIC_CONTACT_REQUIRED%', 'a page cannot be published without its phone and WhatsApp number');
+reset role;
+update public.communities set contact_phone_e164 = '+2348012340074', contact_whatsapp_e164 = '+2348012340075'
+  where id = 'a7420000-0000-4000-8000-00000000000a';
+set local role authenticated;
+select pg_temp.as_user(1);
+select lives_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
   'the owner publishes the page');
 
 reset role;
@@ -114,10 +123,11 @@ select is((select count(*)::int from public.audit_logs
 -- ── Public read ─────────────────────────────────────────────────────────────
 set local role anon;
 select is((select concat_ws('|', name, type, description, location_city, verification_status,
-                            coalesce(contact_email, 'hidden'), coalesce(contact_phone_e164, 'hidden'))
+                            coalesce(contact_email, 'hidden'), coalesce(contact_phone_e164, 'hidden'),
+                            coalesce(contact_whatsapp_e164, 'hidden'))
            from app.get_public_community('public-74')),
-  'Public Seventy Four|social_group|We meet monthly.|Lagos|unverified|hidden|hidden',
-  'anon sees the identity fields and the real (unverified) status; contact hidden by default');
+  'Public Seventy Four|social_group|We meet monthly.|Lagos|unverified|hello@public74.example.test|+2348012340074|+2348012340075',
+  'anon sees the identity fields, the real (unverified) status and, always, the community''s email, phone and WhatsApp (20261207100000)');
 select is((select count(*)::int from app.get_public_community('PUBLIC-74')), 1,
   'the slug is matched case-insensitively, as URLs are typed');
 select is((select string_agg(slug || ':' || status, ',') from app.get_public_community_collections('public-74')),
@@ -137,18 +147,10 @@ select is((select count(*)::int from app.get_public_collection('public-74', 'lin
 select is((select count(*)::int from app.get_public_collection('public-74', 'members-only')), 0,
   'a members-only collection is still not served by the public collection read');
 
--- ── Contact switch, unpublish ───────────────────────────────────────────────
+-- ── Unpublish (the contact switch is gone since 20261207100000) ────────────
 set local role authenticated;
 select pg_temp.as_user(1);
-select lives_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true, true) $$,
-  'the owner turns contact details on');
-set local role anon;
-select is((select contact_email from app.get_public_community('public-74')), 'hello@public74.example.test',
-  'contact email is shown only after the owner chose to');
-
-set local role authenticated;
-select pg_temp.as_user(1);
-select lives_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', false, true) $$,
+select lives_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', false) $$,
   'the owner unpublishes');
 set local role anon;
 select is((select count(*)::int from app.get_public_community('public-74')), 0, 'an unpublished page is gone again');

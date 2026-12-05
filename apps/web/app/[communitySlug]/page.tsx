@@ -1,6 +1,6 @@
 import { getPublicCommunity, listPublicCommunityCollections, type PublicCommunityCollection } from "@kolekto/db";
-import { BadgeCheck, CalendarDays, Mail, MapPin, Phone, ShieldAlert } from "lucide-react";
-import { Badge, Banner, buttonClasses, EmptyState, Eyebrow, Illustration, KolektoMark, SectionHeading } from "@kolekto/ui";
+import { BadgeCheck, CalendarDays, MapPin, ShieldAlert } from "lucide-react";
+import { Badge, Banner, EmptyState, Eyebrow, Illustration, KolektoMark, SectionHeading } from "@kolekto/ui";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,6 +8,8 @@ import { describeAmount, formatDate } from "../../lib/collection-display.ts";
 import { communityTypeLabel, initials } from "../../lib/community-display.ts";
 import { avatarTint } from "../../components/Avatar.tsx";
 import { CollectionTicket } from "../../components/CollectionTicket.tsx";
+import { CommunityContactLinks } from "../../components/CommunityContactLinks.tsx";
+import { isRenderableLogoUrl } from "../../lib/community-logo-rules.ts";
 import { richTextSummary } from "../../lib/rich-text.tsx";
 
 /**
@@ -41,8 +43,9 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   };
 }
 
+/** Social previews fetch the image from outside, so only https pictures go into them. */
 function isHttpsImage(url: string | null): url is string {
-  return typeof url === "string" && url.startsWith("https://");
+  return isRenderableLogoUrl(url) && url.startsWith("https://");
 }
 
 export default async function PublicCommunityPage({ params }: Params) {
@@ -68,8 +71,8 @@ export default async function PublicCommunityPage({ params }: Params) {
         <div className="mx-auto -mt-20 w-full max-w-5xl px-4 sm:-mt-24 sm:px-6">
           <div className="k-rise relative rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[var(--shadow-md)] sm:p-8">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-              {isHttpsImage(community.logo_url) ? (
-                // A community-supplied logo on an external host.
+              {isRenderableLogoUrl(community.logo_url) ? (
+                // The community's uploaded picture (community-logos bucket), or a legacy https logo.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={community.logo_url}
@@ -111,22 +114,15 @@ export default async function PublicCommunityPage({ params }: Params) {
                 {community.description && (
                   <p className="max-w-2xl whitespace-pre-line text-[15px] leading-6 text-[var(--color-text)]">{community.description}</p>
                 )}
-                {(community.contact_email || community.contact_phone_e164) && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {community.contact_email && (
-                      <a href={`mailto:${community.contact_email}`} className={buttonClasses({ variant: "secondary", size: "sm" })}>
-                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                        {community.contact_email}
-                      </a>
-                    )}
-                    {community.contact_phone_e164 && (
-                      <a href={`tel:${community.contact_phone_e164}`} className={buttonClasses({ variant: "secondary", size: "sm" })}>
-                        <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                        {community.contact_phone_e164}
-                      </a>
-                    )}
-                  </div>
-                )}
+                {/* 20261207100000: always shown on a published page (required to publish). */}
+                <div className="pt-1">
+                  <CommunityContactLinks
+                    communityName={community.name}
+                    email={community.contact_email}
+                    phoneE164={community.contact_phone_e164}
+                    whatsappE164={community.contact_whatsapp_e164}
+                  />
+                </div>
               </div>
             </div>
           </div>

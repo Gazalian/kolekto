@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getPublicCollectionProgress, getRecurringOpenedPeriodDates } from "@kolekto/db";
+import { getPublicCollectionProgress, getPublicCommunity, getRecurringOpenedPeriodDates } from "@kolekto/db";
 import { CollectionView } from "../../../../../[communitySlug]/[collectionSlug]/CollectionView.tsx";
 import { PreviewFrame } from "./PreviewFrame.tsx";
 import { requireCallerContext } from "../../../../../../lib/caller.ts";
@@ -56,7 +56,7 @@ export default async function CollectionPreviewPage({
 
   const isFundraiser = collection.category === "fundraiser";
   const isRecurring = collection.schedule === "recurring";
-  const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }, { data: images }, progress, opened] = await Promise.all([
+  const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }, { data: images }, progress, opened, publicCommunity] = await Promise.all([
     supabase.from("collection_tiers").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_items").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_fields").select("*").eq("collection_id", collection.id).order("sort_order"),
@@ -72,6 +72,8 @@ export default async function CollectionPreviewPage({
     isRecurring
       ? requireCallerContext().then((caller) => getRecurringOpenedPeriodDates(caller, collection.id))
       : Promise.resolve({ nextOpenDueOn: null, lastOpenedOn: null }),
+    // The same public read the live page uses: contact details only when the community page is published.
+    getPublicCommunity(slug),
   ]);
 
   const kobo = (value: number | null): string | null => (value === null ? null : String(value));
@@ -94,6 +96,19 @@ export default async function CollectionPreviewPage({
         }
         communitySlug={slug}
         collectionSlug={collectionSlug}
+        community={{
+          slug,
+          name: community.name,
+          logoUrl: community.is_personal ? null : community.logo_url,
+          verified: community.verification_status === "verified",
+          publicPage: publicCommunity
+            ? {
+                email: publicCommunity.contact_email,
+                phoneE164: publicCommunity.contact_phone_e164,
+                whatsappE164: publicCommunity.contact_whatsapp_e164,
+              }
+            : null,
+        }}
         collection={{
           collection_id: collection.id,
           collection_name: collection.name,

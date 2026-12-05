@@ -24,6 +24,9 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
   "collection.announce_update": "Collection updated",
   "member.approve_join": "Membership approved",
   "member.join_via_invite": "New member joined",
+  // 20261207100100: told to the community's notification contact.
+  "withdrawal_approver.designated": "Second approver designated",
+  "withdrawal_approver.change_approved": "Second approver changed",
 };
 
 export function getNotificationLabel(eventType: string): string {
@@ -55,6 +58,11 @@ export function getNotificationDeepLink(eventType: string, payload: Record<strin
       return `/c/${slug}/members`;
     case "member.join_via_invite":
       return `/c/${slug}/members`;
+    // The recipient is an officer (the notification contact); the change and
+    // its history live in Settings → Team.
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved":
+      return `/c/${slug}/settings`;
     default:
       return null;
   }
@@ -87,7 +95,22 @@ export function getNotificationDescription(eventType: string, payload: Record<st
       const name = typeof payload.member_name === "string" ? payload.member_name : undefined;
       return name ? `${name} joined the community` : "Someone joined the community";
     }
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved": {
+      const person = withOffice(payload.new_name, payload.new_office);
+      const previous = withOffice(payload.previous_name, payload.previous_office);
+      if (!person) return "The withdrawal second approver has changed";
+      return eventType === "withdrawal_approver.change_approved" && previous
+        ? `${person} replaces ${previous} as withdrawal second approver`
+        : `${person} is now the withdrawal second approver`;
+    }
     default:
       return "New notification";
   }
+}
+
+/** "Name — Office" from two payload values; null without a name. */
+function withOffice(name: unknown, office: unknown): string | null {
+  if (typeof name !== "string" || name.trim() === "") return null;
+  return typeof office === "string" && office.trim() !== "" ? `${name} — ${office}` : name;
 }

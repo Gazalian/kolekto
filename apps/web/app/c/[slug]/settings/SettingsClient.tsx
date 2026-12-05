@@ -12,7 +12,8 @@ import {
   revokeOfficerInvitationAction,
   updateCommunityProfileAction,
 } from "./actions.ts";
-import type { ApproverPanelState } from "./approver-view.ts";
+import type { ApproverChoice, ApproverPanelState } from "./approver-view.ts";
+import { CommunityLogoUploader } from "./CommunityLogoUploader.tsx";
 import { WithdrawalApprovers } from "./WithdrawalApprovers.tsx";
 import { StatusBadge } from "../../../../components/StatusBadge.tsx";
 
@@ -34,8 +35,12 @@ interface Props {
   currentUserId: string;
   /** The caller holds an owner term (display only; the database enforces). */
   isOwner: boolean;
-  /** Owner only: the second-approver section's state; null when not loaded. */
+  /** The caller holds an admin term and no owner term (display only). */
+  isAdmin: boolean;
+  /** Owners and admins: the second-approver section's state; null when not loaded. */
   approvers: ApproverPanelState | null;
+  /** Owner only: every current officer, as "Name — Office", for the notification contact. */
+  contactChoices: ApproverChoice[];
   /** Owner only: the public page switch, shown in the Profile tab. */
   publicPage: ReactNode;
   /** Owner only: extra officer permissions, shown in the Team tab. */
@@ -158,9 +163,24 @@ function NotificationsTab({
 function ProfileTab({ slug, community, canEditProfile, publicPage }: Props) {
   const [isPending, startTransition] = useTransition();
   const [result, setResult] = useState<{ error?: string; ok?: boolean } | null>(null);
+  const [phone, setPhone] = useState(community.contact_phone_e164 ?? "");
+  const [whatsapp, setWhatsapp] = useState(community.contact_whatsapp_e164 ?? "");
+  const [sameAsPhone, setSameAsPhone] = useState(
+    community.contact_whatsapp_e164 !== null && community.contact_whatsapp_e164 === community.contact_phone_e164,
+  );
+  const published = community.public_page_published_at !== null;
 
   return (
     <div className="flex flex-col gap-8">
+    {!community.is_personal && (
+      <CommunityLogoUploader
+        slug={slug}
+        communityId={community.id}
+        name={community.name}
+        logoUrl={community.logo_url}
+        canEdit={canEditProfile}
+      />
+    )}
     <form
       className="flex max-w-lg flex-col gap-4"
       action={(formData) =>
@@ -177,8 +197,58 @@ function ProfileTab({ slug, community, canEditProfile, publicPage }: Props) {
         <TextField label="City" name="locationCity" defaultValue={community.location_city ?? ""} disabled={!canEditProfile} />
       </div>
       <TextField label="Institution" name="institution" defaultValue={community.institution ?? ""} disabled={!canEditProfile} />
-      <TextField label="Contact email" name="contactEmail" type="email" defaultValue={community.contact_email ?? ""} disabled={!canEditProfile} />
-      <TextField label="Contact phone" name="contactPhoneE164" defaultValue={community.contact_phone_e164 ?? ""} disabled={!canEditProfile} />
+      <fieldset className="flex flex-col gap-4">
+        <legend className="mb-1 text-sm font-semibold text-[var(--color-text)]">Community contact details</legend>
+        <p className="text-sm text-[var(--color-text-muted)]">
+          The community&rsquo;s own contacts, not anyone&rsquo;s personal details. All three appear on your public page and every public
+          collection, and are required before the page can be published.
+        </p>
+        <TextField
+          label="Contact email"
+          name="contactEmail"
+          type="email"
+          defaultValue={community.contact_email ?? ""}
+          required={published}
+          disabled={!canEditProfile}
+        />
+        <TextField
+          label="Contact phone"
+          name="contactPhoneE164"
+          type="tel"
+          inputMode="tel"
+          autoComplete="off"
+          hint="For example 0803 123 4567 or +234 803 123 4567"
+          value={phone}
+          onChange={(e) => {
+            setPhone(e.currentTarget.value);
+            if (sameAsPhone) setWhatsapp(e.currentTarget.value);
+          }}
+          required={published}
+          disabled={!canEditProfile}
+        />
+        <CheckboxField
+          label="WhatsApp uses the same number"
+          checked={sameAsPhone}
+          onChange={(e) => {
+            const on = e.currentTarget.checked;
+            setSameAsPhone(on);
+            if (on) setWhatsapp(phone);
+          }}
+          disabled={!canEditProfile}
+        />
+        <TextField
+          label="WhatsApp number"
+          name="contactWhatsappE164"
+          type="tel"
+          inputMode="tel"
+          autoComplete="off"
+          value={sameAsPhone ? phone : whatsapp}
+          onChange={(e) => setWhatsapp(e.currentTarget.value)}
+          readOnly={sameAsPhone}
+          required={published}
+          disabled={!canEditProfile}
+        />
+      </fieldset>
       <CheckboxField
         label="Show officers publicly"
         name="showOfficersPublicly"
@@ -207,7 +277,9 @@ function TeamTab({
   canRemoveOwner,
   currentUserId,
   isOwner,
+  isAdmin,
   approvers,
+  contactChoices,
   officerPermissions,
 }: Props) {
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -215,18 +287,6 @@ function TeamTab({
 
   return (
     <div className="flex flex-col gap-8">
-      {isOwner && (
-        <WithdrawalApprovers
-          slug={slug}
-          communityId={community.id}
-          state={approvers}
-          onInviteAdmin={() => {
-            setInviteRole("admin");
-            setInviteOpen(true);
-          }}
-        />
-      )}
-
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">Officers</h2>
         <div className="flex flex-col divide-y divide-[var(--color-border)] rounded-[var(--radius-lg)] border border-[var(--color-border)]">
@@ -241,6 +301,20 @@ function TeamTab({
           ))}
         </div>
       </section>
+
+      {!community.is_personal && (isOwner || isAdmin) && (
+        <WithdrawalApprovers
+          slug={slug}
+          communityId={community.id}
+          mode={isOwner ? "owner" : "admin"}
+          state={approvers}
+          contactChoices={contactChoices}
+          onInviteAdmin={() => {
+            setInviteRole("admin");
+            setInviteOpen(true);
+          }}
+        />
+      )}
 
       {officerPermissions}
 

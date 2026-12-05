@@ -74,6 +74,8 @@ const TEMPLATE_EVENT_TYPES = [
   "payment.captured",
   "payment.needs_review",
   "payment.failed",
+  "withdrawal_approver.designated",
+  "withdrawal_approver.change_approved",
 ] as const;
 
 /** Collection announcements: these must link to the collection, so they never fall back to the placeholder. */
@@ -138,6 +140,9 @@ function renderTemplateBody(ctx: EventContext): RenderedEmail | null {
     case "payment.needs_review":
     case "payment.failed":
       return renderPaymentEmail(ctx);
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved":
+      return renderApproverChange(ctx);
   }
 }
 
@@ -264,6 +269,95 @@ function renderOfficerTermEnd(payload: Record<string, unknown>): RenderedEmail {
     subject,
     `<p style="margin:0 0 16px;">Your term as ${escapeHtml(article(role))} <strong>${eRole}</strong> of <strong>${eCommunity}</strong> has ended.</p>` +
     `<p style="margin:16px 0 0;">Thank you for your service to the community.</p>`,
+  );
+
+  return { subject, text, html };
+}
+
+// ── Second-approver change (20261207100100) ─────────────────────────────────
+
+/** The officer settings page, where the change and its history are shown (sign-in required). */
+export function communitySettingsUrl(appBaseUrl: string | undefined, communitySlug: string): string | null {
+  if (!appBaseUrl || !SLUG.test(communitySlug)) return null;
+  try {
+    const u = new URL(appBaseUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (u.username || u.password) return null;
+    return `${u.origin}/c/${communitySlug}/settings`;
+  } catch {
+    return null;
+  }
+}
+
+function withOffice(name: string, office: string): string {
+  return office ? `${name} — ${office}` : name;
+}
+
+function lagosMoment(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-NG", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" });
+}
+
+/**
+ * To the community's notification contact: who approves an owner's
+ * withdrawals has changed. Names and offices only — never the officer's
+ * free-text reason (§5); the reason is in the history on the settings page.
+ */
+function renderApproverChange(ctx: EventContext): RenderedEmail {
+  const p = ctx.payload;
+  const communityName = str(p, "community_name") || "your community";
+  const newer = withOffice(str(p, "new_name") || "A new officer", str(p, "new_office"));
+  const previous = str(p, "previous_name") ? withOffice(str(p, "previous_name"), str(p, "previous_office")) : "";
+  const requestedBy = str(p, "requested_by_name");
+  const approvedBy = str(p, "approved_by_name") ? withOffice(str(p, "approved_by_name"), str(p, "approved_by_office")) : "";
+  const when = lagosMoment(str(p, "changed_at"));
+  const link = communitySettingsUrl(ctx.appBaseUrl, str(p, "community_slug"));
+  const first = ctx.eventType === "withdrawal_approver.designated" || !previous;
+
+  const subject = `${communityName}: withdrawal second approver ${first ? "designated" : "changed"}`;
+
+  const facts: [string, string][] = [
+    ...(first ? [] : [["Previous approver", previous] as [string, string]]),
+    [first ? "Second approver" : "New approver", newer],
+    ...(requestedBy ? [[first ? "Designated by" : "Requested by", requestedBy] as [string, string]] : []),
+    ...(approvedBy ? [["Approved by", approvedBy] as [string, string]] : []),
+    ...(when ? [["When", when] as [string, string]] : []),
+  ];
+
+  const lead = first
+    ? `A withdrawal second approver has been designated for ${communityName}. They review withdrawals a community owner requests.`
+    : `The withdrawal second approver for ${communityName} has changed, after a second officer approved the request.`;
+
+  const text = [
+    lead,
+    "",
+    ...facts.map(([k, v]) => `${k}: ${v}`),
+    "",
+    "You are receiving this because you are this community's notification contact for second-approver changes.",
+    "If you did not expect this change, raise it with your community's owners.",
+    ...(link ? ["", `See the details and history: ${link}`] : []),
+    "",
+    "— Kolekto",
+    "",
+    "This is an automated message. Please do not reply.",
+  ].join("\n");
+
+  const rows = facts
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:4px 12px 4px 0;color:#5C6761;vertical-align:top;">${escapeHtml(k)}</td><td style="padding:4px 0;font-weight:600;">${escapeHtml(v)}</td></tr>`,
+    )
+    .join("");
+  const eLink = link ? escapeHtml(link) : "";
+  const html = emailLayout(
+    subject,
+    `<p style="margin:0 0 16px;">${escapeHtml(lead)}</p>` +
+      `<table role="presentation" style="border-collapse:collapse;margin:0 0 16px;">${rows}</table>` +
+      `<p style="margin:0 0 16px;">You are receiving this because you are this community's notification contact for second-approver changes. If you did not expect this change, raise it with your community's owners.</p>` +
+      (link
+        ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">See the details</a></p>`
+        : ""),
   );
 
   return { subject, text, html };

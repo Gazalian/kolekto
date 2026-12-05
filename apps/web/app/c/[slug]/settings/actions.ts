@@ -2,13 +2,17 @@
 
 import {
   attestCommunityNotice,
+  cancelApproverChange,
   createOfficerInvitation,
   DatabaseError,
+  decideApproverChange,
   endOfficerTerm,
-  replaceWithdrawalApprover,
+  requestApproverChange,
   revokeCommunityNotice,
   revokeOfficerInvitation,
+  setCommunityLogo,
   setCommunityPublicPage,
+  setGovernanceContact,
   setWithdrawalApprover,
   updateCommunityProfile,
 } from "@kolekto/db";
@@ -16,6 +20,8 @@ import { approverErrorMessage } from "./approver-view.ts";
 import { createOfficerInvitationSchema, updateCommunityProfileSchema } from "@kolekto/validation";
 import { revalidatePath } from "next/cache";
 import { requireCallerContext } from "../../../../lib/caller.ts";
+import { confirmCommunityLogo, prepareCommunityLogoUpload, removeCommunityLogo } from "../../../../lib/community-logo.ts";
+import { getCommunityAccess, hasPermission } from "../../../../lib/permissions.ts";
 
 export interface ActionResult {
   error?: string;
@@ -36,6 +42,7 @@ export async function updateCommunityProfileAction(slug: string, formData: FormD
     institution: formData.get("institution") || undefined,
     contactEmail: formData.get("contactEmail") || undefined,
     contactPhoneE164: formData.get("contactPhoneE164") || undefined,
+    contactWhatsappE164: formData.get("contactWhatsappE164") || undefined,
     showOfficersPublicly: formData.get("showOfficersPublicly") === "on",
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
@@ -46,7 +53,75 @@ export async function updateCommunityProfileAction(slug: string, formData: FormD
   } catch (error) {
     return { error: messageFrom(error, "Could not update the community profile") };
   }
-  revalidatePath(`/c/${slug}/settings`);
+  // Contact details are read live by the public community and collection pages.
+  revalidateCommunityIdentity(slug);
+  return { ok: true };
+}
+
+// ── Community picture (20261207100000) ───────────────────────────────────────
+// Direct-to-storage: the server signs a one-time URL for a path it chooses,
+// the browser PUTs the bytes there, then the server confirms the object and
+// saves it. The bytes never pass through a server action. Every step checks
+// community.edit_profile; app.set_community_logo checks it again and pins the
+// URL to this community's folder.
+
+const COMMUNITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function mayEditProfile(communityId: string): Promise<boolean> {
+  if (!COMMUNITY_UUID.test(String(communityId))) return false;
+  return hasPermission(await getCommunityAccess(communityId), "community.edit_profile");
+}
+
+function revalidateCommunityIdentity(slug: string) {
+  revalidatePath(`/c/${slug}`, "layout");
+  revalidatePath(`/${slug}`, "layout");
+  revalidatePath("/communities");
+}
+
+export async function prepareCommunityLogoUploadAction(
+  communityId: string,
+  input: { contentType: string; size: number },
+): Promise<ActionResult & { signedUrl?: string; publicUrl?: string }> {
+  if (typeof input?.contentType !== "string" || typeof input?.size !== "number") return { error: "Choose a picture to upload." };
+  if (!(await mayEditProfile(communityId))) return { error: "You do not have permission to change this community's picture." };
+  const prepared = await prepareCommunityLogoUpload(communityId, { contentType: input.contentType, size: input.size });
+  if (prepared.error || !prepared.upload) return { error: prepared.error ?? "The upload could not be started. Try again." };
+  return { ok: true, signedUrl: prepared.upload.signedUrl, publicUrl: prepared.upload.publicUrl };
+}
+
+/** Saves an uploaded picture, then deletes the one it replaced. If saving fails, the new upload is taken back out. */
+export async function saveCommunityLogoAction(slug: string, communityId: string, url: string): Promise<ActionResult & { url?: string }> {
+  if (typeof url !== "string") return { error: "Choose a picture to upload." };
+  if (!(await mayEditProfile(communityId))) return { error: "You do not have permission to change this community's picture." };
+  const confirmed = await confirmCommunityLogo(communityId, url);
+  if (confirmed.error) return { error: confirmed.error };
+
+  const caller = await requireCallerContext();
+  let previous: string | null;
+  try {
+    previous = await setCommunityLogo(caller, communityId, url);
+  } catch (error) {
+    await removeCommunityLogo(communityId, url);
+    return { error: messageFrom(error, "The picture could not be saved. Try again.") };
+  }
+  if (previous && previous !== url) await removeCommunityLogo(communityId, previous);
+  revalidateCommunityIdentity(slug);
+  return { ok: true, url };
+}
+
+export async function removeCommunityLogoAction(slug: string, communityId: string): Promise<ActionResult> {
+  if (!(await mayEditProfile(communityId))) return { error: "You do not have permission to change this community's picture." };
+  const caller = await requireCallerContext();
+  let previous: string | null;
+  try {
+    previous = await setCommunityLogo(caller, communityId, null);
+  } catch (error) {
+    return { error: messageFrom(error, "The picture could not be removed. Try again.") };
+  }
+  // The row is cleared first: a stray object is wasted storage, a row pointing
+  // at a deleted object is a broken image.
+  if (previous) await removeCommunityLogo(communityId, previous);
+  revalidateCommunityIdentity(slug);
   return { ok: true };
 }
 
@@ -121,23 +196,31 @@ export async function revokeCommunityNoticeAction(slug: string, communityId: str
   return { ok: true };
 }
 
-// ── Withdrawal second approver (session 39) ──────────────────────────────────
-// Owner only. Every rule — owner of THIS community, eligible designee (active
-// admin/owner term, active account), never the owner themself — is enforced by
-// the database functions; nothing here grants authority. Inputs are checked
-// only for shape.
+// ── Withdrawal second approver (session 39; 20261207100100) ──────────────────
+// One approver per community. The owner makes the FIRST designation once a
+// notification contact exists; after that the approver changes only through
+// a replacement request that a different owner or admin approves. Every rule
+// is enforced by the database functions; nothing here grants authority.
+// Inputs are checked only for shape.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function approverFailure(error: unknown): ActionResult {
-  return { error: approverErrorMessage(error instanceof DatabaseError ? error.code : "UNKNOWN") };
+  if (!(error instanceof DatabaseError)) return { error: approverErrorMessage("UNKNOWN") };
+  // These two carry a plain sentence the database wrote for people (e.g. "that person is already the second approver").
+  if ((error.code === "INVALID_INPUT" || error.code === "NOT_FOUND") && error.message.trim() !== "") {
+    const text = error.message.trim();
+    return { error: text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".") };
+  }
+  return { error: approverErrorMessage(error.code) };
 }
 
-export async function setWithdrawalApproverAction(slug: string, communityId: string, userId: string, active: boolean): Promise<ActionResult> {
-  if (!UUID.test(String(communityId)) || !UUID.test(String(userId)) || typeof active !== "boolean") return { error: "Choose a person." };
+/** First designation only (the database refuses any other use). */
+export async function designateWithdrawalApproverAction(slug: string, communityId: string, userId: string): Promise<ActionResult> {
+  if (!UUID.test(String(communityId)) || !UUID.test(String(userId))) return { error: "Choose a person." };
   const caller = await requireCallerContext();
   try {
-    await setWithdrawalApprover(caller, { communityId, userId, active });
+    await setWithdrawalApprover(caller, { communityId, userId, active: true });
   } catch (error) {
     return approverFailure(error);
   }
@@ -145,11 +228,12 @@ export async function setWithdrawalApproverAction(slug: string, communityId: str
   return { ok: true };
 }
 
-export async function replaceWithdrawalApproverAction(slug: string, communityId: string, fromUserId: string, toUserId: string): Promise<ActionResult> {
-  if (![communityId, fromUserId, toUserId].every((v) => UUID.test(String(v)))) return { error: "Choose a person." };
+/** Owner only: the officer told whenever the second approver changes. */
+export async function setGovernanceContactAction(slug: string, communityId: string, userId: string): Promise<ActionResult> {
+  if (!UUID.test(String(communityId)) || !UUID.test(String(userId))) return { error: "Choose an officer." };
   const caller = await requireCallerContext();
   try {
-    await replaceWithdrawalApprover(caller, { communityId, fromUserId, toUserId });
+    await setGovernanceContact(caller, { communityId, userId });
   } catch (error) {
     return approverFailure(error);
   }
@@ -157,23 +241,67 @@ export async function replaceWithdrawalApproverAction(slug: string, communityId:
   return { ok: true };
 }
 
-/** D-J: owner-only. The database refuses anyone else (app.set_community_public_page). */
-export async function setCommunityPublicPageAction(
+export async function requestApproverChangeAction(
   slug: string,
   communityId: string,
-  published: boolean,
-  contactVisible: boolean,
+  proposedUserId: string,
+  reason: string,
 ): Promise<ActionResult> {
+  if (!UUID.test(String(communityId)) || !UUID.test(String(proposedUserId))) return { error: "Choose the proposed approver." };
+  const trimmed = typeof reason === "string" ? reason.trim() : "";
+  if (trimmed.length < 10 || trimmed.length > 500) return { error: "Give the reason for the change (10 to 500 characters)." };
   const caller = await requireCallerContext();
   try {
-    await setCommunityPublicPage(caller, { communityId, published, contactVisible });
+    await requestApproverChange(caller, { communityId, proposedUserId, reason: trimmed });
   } catch (error) {
-    if (error instanceof DatabaseError && error.message.includes("FORBIDDEN")) {
+    return approverFailure(error);
+  }
+  revalidatePath(`/c/${slug}/settings`);
+  return { ok: true };
+}
+
+export async function decideApproverChangeAction(slug: string, requestId: string, approve: boolean, note?: string): Promise<ActionResult & { outcome?: "approved" | "rejected" }> {
+  if (!UUID.test(String(requestId)) || typeof approve !== "boolean") return { error: "That request could not be found." };
+  const trimmed = typeof note === "string" && note.trim() !== "" ? note.trim().slice(0, 500) : undefined;
+  const caller = await requireCallerContext();
+  let outcome: "approved" | "rejected";
+  try {
+    outcome = await decideApproverChange(caller, { requestId, approve, note: trimmed });
+  } catch (error) {
+    return approverFailure(error);
+  }
+  revalidatePath(`/c/${slug}/settings`);
+  return { ok: true, outcome };
+}
+
+export async function cancelApproverChangeAction(slug: string, requestId: string): Promise<ActionResult> {
+  if (!UUID.test(String(requestId))) return { error: "That request could not be found." };
+  const caller = await requireCallerContext();
+  try {
+    await cancelApproverChange(caller, requestId);
+  } catch (error) {
+    return approverFailure(error);
+  }
+  revalidatePath(`/c/${slug}/settings`);
+  return { ok: true };
+}
+
+/** D-J: owner-only. The database refuses anyone else, and a page without its contact details (app.set_community_public_page). */
+export async function setCommunityPublicPageAction(slug: string, communityId: string, published: boolean): Promise<ActionResult> {
+  if (typeof published !== "boolean") return { error: "Could not update the public page" };
+  const caller = await requireCallerContext();
+  try {
+    await setCommunityPublicPage(caller, { communityId, published });
+  } catch (error) {
+    if (error instanceof DatabaseError && error.code === "FORBIDDEN") {
       return { error: "Only the community owner can change the public page." };
+    }
+    if (error instanceof DatabaseError && error.code === "PUBLIC_CONTACT_REQUIRED") {
+      return { error: "Add the community's contact email, phone and WhatsApp number in the profile above, then publish." };
     }
     return { error: messageFrom(error, "Could not update the public page") };
   }
   revalidatePath(`/c/${slug}/settings`);
-  revalidatePath(`/${slug}`);
+  revalidatePath(`/${slug}`, "layout");
   return { ok: true };
 }

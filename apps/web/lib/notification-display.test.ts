@@ -121,3 +121,30 @@ describe("getNotificationDescription", () => {
     expect(getNotificationDescription("something.unexpected", {})).toBe("New notification");
   });
 });
+
+describe("second-approver changes (20261207100100)", () => {
+  const changed = {
+    community_slug: "unity-club",
+    previous_name: "Bola CoOwner",
+    previous_office: "Vice President",
+    new_name: "Dayo Admin",
+    new_office: "Financial Secretary",
+  };
+
+  it("labels both events and opens the community settings", () => {
+    expect(getNotificationLabel("withdrawal_approver.designated")).toBe("Second approver designated");
+    expect(getNotificationLabel("withdrawal_approver.change_approved")).toBe("Second approver changed");
+    expect(getNotificationDeepLink("withdrawal_approver.change_approved", changed)).toBe("/c/unity-club/settings");
+    expect(getNotificationDeepLink("withdrawal_approver.designated", {})).toBeNull();
+  });
+
+  it("names both people as Name — Office", () => {
+    expect(getNotificationDescription("withdrawal_approver.change_approved", changed)).toBe(
+      "Dayo Admin — Financial Secretary replaces Bola CoOwner — Vice President as withdrawal second approver",
+    );
+    expect(getNotificationDescription("withdrawal_approver.designated", { new_name: "Dayo Admin", new_office: "Financial Secretary" })).toBe(
+      "Dayo Admin — Financial Secretary is now the withdrawal second approver",
+    );
+    expect(getNotificationDescription("withdrawal_approver.change_approved", { new_name: 4 })).toBe("The withdrawal second approver has changed");
+  });
+});

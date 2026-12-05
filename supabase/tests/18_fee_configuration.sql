@@ -312,7 +312,11 @@ select set_eq(
             ('withdrawal_otp_challenges'), ('withdrawal_transfer_check_policies'), ('withdrawal_transfer_checks'),
             ('withdrawal_transfer_approval_requests'),
             -- 20261120100000: designated second approvers for an owner's own request.
-            ('community_withdrawal_approvers') $$,
+            ('community_withdrawal_approvers'),
+            -- 20261207100100 (owner decision 2026-12-05): requests to replace the
+            -- single second approver, approved by a different officer. Governance
+            -- records; they move no money (96_second_approver_governance.sql).
+            ('withdrawal_approver_change_requests') $$,
   'money out has exactly the approved tables: withdrawals, contribution_settlements, settlement_schedules (2026-11-17), withdrawal_transfers (2026-11-18), the 2026-11-19 code / check / approval tables, plus the 2026-09 withdrawal fee configuration'
 );
 
@@ -347,6 +351,10 @@ select set_eq(
        -- 20261120140000 (session 39): owner management screen; active-account decider basis.
        ('withdrawal_decider_basis'), ('replace_withdrawal_approver'), ('withdrawal_approver_candidates'),
        ('withdrawal_approver_history'),
+       -- 20261207100100: one approver, replaced only by an approved request (governance; no money moves).
+       ('request_withdrawal_approver_change'), ('decide_withdrawal_approver_change'),
+       ('cancel_withdrawal_approver_change'), ('withdrawal_approver_change_requests'),
+       ('guard_withdrawal_approver_change_request'),
        ('claim_withdrawal_transfers_to_check'), ('mark_withdrawal_transfer_initiating'),
        ('record_withdrawal_transfer_check'), ('release_withdrawal_transfer_claim'),
        ('release_withdrawal_transfer_never_sent'), ('withdrawal_transfers_needing_attention'),

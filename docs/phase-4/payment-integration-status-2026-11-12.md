@@ -26,8 +26,83 @@
 
 > Updated at the end of every work session. Replace this whole section each time; older detail lives in the sections below.
 
-**Last updated:** 2026-12-05, session 86 (security fix synchronised into the stacked PRs #39–#41). See the Session 86 report
-directly below. The session-85 report (cross-spawn, PR #42) and the older reports that follow are kept for history.
+**Last updated:** 2026-12-05, session 87: local dev database was 13 migrations behind `main`; applied. See the session 87
+block directly below, then the session 86 addendum (its Next list and paste-ready prompt still stand).
+
+### Session 87 — recurring errors on local dev were a stale local database (2026-12-05)
+
+**Reported.** (1) Saving a recurring plan: "function app.update_recurring_plan(unknown, bigint, smallint, smallint, date,
+smallint) does not exist". (2) Opening an existing recurring collection: `RangeError: Invalid time value` from
+`describePlanEnd` (`packages/domain/src/recurring-periods.ts`) via `CollectionDetailClient.tsx`.
+
+**Cause (one for both).** The local dev database (`supabase_db_kolekto`, 127.0.0.1:54322, `KOLEKTO_ENV=local`) stopped at
+`20261126100000`; the 13 migrations `20261130100000` … `20261205100200` had never been applied there.
+- (1) `app.update_recurring_plan` is created by `20261202100000`, so it did not exist.
+- (2) The same migration adds `grace_days`, `ends_on`, `period_count` to `collection_recurrences`. Without them,
+  `recurrence.period_count` is `undefined`, which passes `describePlanEnd`'s `!== null` check, so it calls
+  `planPeriod(plan, NaN)` and `Date.toISOString()` throws. Reproduced with `tsx`: `undefined` → `RangeError`;
+  `null` → "Runs until you stop it".
+
+**Done.** Applied the 13 migrations to the local dev DB only, in order, one transaction each (via `psql` in the container;
+`supabase migration up --local` could not connect), each recorded in `supabase_migrations.schema_migrations`; reloaded the
+PostgREST schema cache. Checked: history now ends at `20261205100200` (166 rows); `app.update_recurring_plan(uuid, bigint,
+smallint, smallint, date, smallint)` exists; the 13 existing recurring rows now read `period_count`/`ends_on` null and
+`grace_days` 0. No code changed. Staging/production untouched.
+
+**Not verified.** Did not click through the wizard or the collection page in the browser after the fix. Collections saved
+during the failure have their plan end/grace unsaved — re-save the plan end on them.
+
+**Possible hardening (not done, not asked).** `describePlanEnd` treats `undefined` as a value; a `== null` check (or a
+guard in the page) would degrade instead of crashing if the DB and code drift again.
+
+### Session 86 (continued) — stack merged; #44 lands #40 and #41 on `main` (2026-12-05)
+
+**What happened.** The owner merged the three stacked PRs:
+- #39 into `main` (`adf35eb`, 03:24 UTC);
+- #40 into `feat/frontend-redesign` (`1b9ea26`, 03:49 UTC);
+- #41 into `feat/collection-creation-fundraiser` (`2aa57f7`, 04:03 UTC).
+
+GitHub retargets a stacked PR to `main` only when the branch beneath it is deleted on merge. Those branches were kept, so #40 and #41 merged into the feature branches, not `main`. Afterwards `main` held the redesign only.
+
+Verification:
+- `1b9ea26` has the same tree as `0286ad7` (branch 2), and `2aa57f7` the same tree as `8f9cb4e` (branch 3). Nothing was lost.
+- The session 85–86 docs commit `ca7d54a` was pushed about a minute after #41 merged, so #41 did not include it.
+- The note in the CI table above ("This docs commit starts one more run on #41") therefore did not happen. The docs commit was tested as part of #44.
+
+**#44** (`feat/recurring-and-payment-reliability` → `main`, head `ca7d54a`):
+- It contains exactly #40 + #41 + `ca7d54a`, with no new code: `git diff 2aa57f7 ca7d54a` shows only this status doc. 156 files, 15 commits.
+- CI run `47479126177` passed every check on the first run: invariants, typecheck and unit, migrations and pgTAP, secret and dependency scanning, browser E2E on both shards.
+- The owner merged it on 2026-12-05 05:00 UTC as `b1a3177`.
+
+**`main` now** (`b1a3177`):
+- Its tree is identical to `ca7d54a`.
+- It contains the redesign, collection creation and fundraiser, recurring collections, payment reliability and notifications, and `cross-spawn` 7.1.2.
+- 172 migrations, including the 13 new ones `20261130100000` … `20261205100200`.
+
+**Not done (deliberately):**
+- **The 13 migrations have NOT been applied to staging or production.** The code on `main` expects them. Apply them to each environment, in order, as a separately approved step, before or together with deploying this code.
+- Nothing was deployed.
+- The merged branches still exist on GitHub: `feat/frontend-redesign`, `feat/collection-creation-fundraiser`, `feat/recurring-and-payment-reliability` and `fix/cross-spawn-security-audit`. All are fully contained in `main` and can be deleted.
+- The local worktrees `../kolekto-split` and `../kolekto-sec` can be removed. `kolekto-split` holds untracked runtime evidence from session 84, which must never be committed.
+
+**Lesson for future stacks:** delete the branch when merging each stacked PR, or retarget the next PR to `main` by hand before merging it.
+
+**Next:**
+1. Plan and approve the staging migration run (13 migrations, in order), with its rollback path, then deploy to staging and smoke-test there.
+2. Production follows only after staging passes.
+3. Optionally delete the merged branches and local worktrees.
+
+**Paste-ready prompt for the next session:**
+
+```
+SESSION 87 — KOLEKTO: STAGING MIGRATION PLAN. Read docs/phase-4/payment-integration-status-2026-11-12.md "Latest report"
+(session 86 and its addendum). main (b1a3177) now holds #39, #40, #41 (via #44) and #42; its 13 new migrations
+(20261130100000 … 20261205100200) are applied nowhere outside local itest and local dev. Task: produce a staging migration plan — per
+migration: what it changes, lock/data impact on existing staging data, ordering constraints, the rollback path, and the
+post-apply checks (pgTAP subset, smoke tests). Identify which environment each command targets before running anything.
+Do NOT apply migrations, deploy, or touch staging/production in this session — plan only, for owner approval.
+```
+
 
 ### Session 86 — cross-spawn fix propagated to #39, #40, #41 (2026-12-04/05)
 

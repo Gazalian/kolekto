@@ -1,6 +1,9 @@
 import { Banner, CollectionCover, Eyebrow, KolektoMark, Money } from "@kolekto/ui";
 import type { CSSProperties, ReactNode } from "react";
 import { isOpenForContributions, lagosCalendarDate, type ContributionWindowStatus } from "@kolekto/domain";
+import Link from "next/link";
+import { CommunityAvatar } from "../../../components/Avatar.tsx";
+import { CommunityAttribution, type CommunityAttributionData } from "../../../components/CommunityAttribution.tsx";
 import { ImageGallery, ZoomableImage } from "../../../components/ImageViewer.tsx";
 import { naira } from "../../../lib/collection-display.ts";
 import { donationPresets, quantityCeiling } from "../../../lib/fundraising.ts";
@@ -153,6 +156,7 @@ export function CollectionView({
   progress = null,
   activity = null,
   allowAnonymous = false,
+  community = null,
 }: {
   mode: CollectionViewMode;
   communitySlug: string;
@@ -179,6 +183,11 @@ export function CollectionView({
   activity?: DonationActivityRow[] | null;
   /** The host lets fundraiser donors stay anonymous on the public page. */
   allowAnonymous?: boolean;
+  /**
+   * 20261207100000: the community this collection belongs to, read live from
+   * its record. Null falls back to the name alone (initials avatar).
+   */
+  community?: CommunityAttributionData | null;
 }) {
   const now = new Date();
   const deadline = collection.deadline_at ? new Date(collection.deadline_at) : null;
@@ -367,22 +376,24 @@ export function CollectionView({
     </footer>
   );
 
+  // The name links to the community's page only when it is published, and
+  // never from the organiser's preview (it would leave the preview).
+  const communityHref = community?.publicPage && mode === "live" ? `/${community.slug}` : null;
   const whoIsAsking = (
     // Who is asking. A contributor's first question, so it is the first
     // thing on the page (section 19: WHO).
     <div className="flex items-center gap-2.5 text-sm text-[var(--color-text-muted)]">
-      <span
-        aria-hidden="true"
-        className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--color-success-bg)] text-xs font-extrabold text-[var(--color-success-text)]"
-      >
-        {collection.community_name
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((w) => w[0] ?? "")
-          .join("")
-          .toUpperCase()}
-      </span>
-      <span className="font-semibold text-[var(--color-text)]">{collection.community_name}</span>
+      <CommunityAvatar name={collection.community_name} url={community?.logoUrl ?? null} className="h-8 w-8 text-xs" />
+      {communityHref ? (
+        <Link
+          href={communityHref}
+          className="rounded-[var(--radius-sm)] font-semibold text-[var(--color-text)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+        >
+          {collection.community_name}
+        </Link>
+      ) : (
+        <span className="font-semibold text-[var(--color-text)]">{collection.community_name}</span>
+      )}
       {collection.community_verified === "verified" && (
         <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--color-success-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--color-success-text)]">
           <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -501,6 +512,7 @@ export function CollectionView({
             <div className="hidden @4xl:block">{progressCard}</div>
             {formCard}
             {previewCard}
+            {community && <CommunityAttribution community={community} linkPage={mode === "live"} />}
             {trustFooter}
           </aside>
         </main>
@@ -653,6 +665,7 @@ export function CollectionView({
         <aside className="flex min-w-0 flex-col gap-4 @3xl:sticky @3xl:top-6">
           {!storefront && formCard}
           {!storefront && previewCard}
+          {community && <CommunityAttribution community={community} linkPage={mode === "live"} />}
           {trustFooter}
         </aside>
       </main>

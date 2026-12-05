@@ -637,6 +637,50 @@ export function SettingsPanel({
         </CardBody>
       </Card>
 
+      {/* Session 87: a fundraiser asks no extra questions. One drafted before
+          that rule may still carry some — it is offered their removal (it
+          cannot be published with them), and nothing else. */}
+      {isFundraiser && isDraft && fields.length > 0 && (
+        <Card>
+          <CardBody className="flex flex-col gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--color-text)]">Questions</h2>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                A fundraiser asks donors no extra questions. This draft still has some from before, and it cannot be
+                published until they are removed.
+              </p>
+            </div>
+            <ul className="flex flex-col gap-1 text-sm text-[var(--color-text-muted)]">
+              {fields.map((field) => (
+                <li key={field.id}>{field.label}</li>
+              ))}
+            </ul>
+            <Button
+              variant="secondary"
+              loading={isPending}
+              onClick={() => {
+                setMessage(null);
+                startTransition(async () => {
+                  const result = await setCollectionFieldsAction(slug, collection.slug, {
+                    collectionId: collection.id,
+                    fields: [],
+                  });
+                  setMessage(
+                    result.error
+                      ? { tone: "danger", text: result.error }
+                      : { tone: "success", text: "Questions removed." },
+                  );
+                  if (!result.error) router.refresh();
+                });
+              }}
+            >
+              Remove these questions
+            </Button>
+          </CardBody>
+        </Card>
+      )}
+
+      {(!isFundraiser || (!isDraft && fields.length > 0)) && (
       <Card>
         <CardBody className="flex flex-col gap-4">
           <div>
@@ -687,6 +731,7 @@ export function SettingsPanel({
           )}
         </CardBody>
       </Card>
+      )}
 
       {isDraft && (
         <Card>

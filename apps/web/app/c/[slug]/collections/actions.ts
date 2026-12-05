@@ -72,14 +72,25 @@ import {
 } from "@kolekto/validation";
 import { revalidatePath } from "next/cache";
 import { requireCallerContext } from "../../../../lib/caller.ts";
-import { removeCollectionCover, uploadCollectionCover } from "../../../../lib/collection-cover.ts";
-import { uploadGalleryImage } from "../../../../lib/collection-gallery.ts";
+import { removeCollectionCover } from "../../../../lib/collection-cover.ts";
+import {
+  confirmCollectionImage,
+  prepareCollectionImageUpload,
+  sweepAbandonedGalleryUploads,
+} from "../../../../lib/collection-image-upload.ts";
+import type { CollectionImageKind } from "../../../../lib/collection-image-rules.ts";
 import { removeItemImage, uploadItemImage } from "../../../../lib/item-image.ts";
 import { getCommunityAccess, hasPermission } from "../../../../lib/permissions.ts";
+import { classifySaveFailure, type SaveFailureCode } from "../../../../lib/save-result.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 export interface ActionResult {
   error?: string;
+  /**
+   * What kind of failure `error` is (lib/save-result.ts), where the action
+   * reports one. Absent on success and on actions not yet classified.
+   */
+  code?: SaveFailureCode;
   ok?: boolean;
   /**
    * For the writes that replace a whole list (tiers, items): the ids the rows
@@ -121,6 +132,17 @@ function closingFor(value: string | undefined): string | undefined {
   return value && isCalendarDate(value) ? closingInstant(value).toISOString() : value;
 }
 
+/**
+ * A collection's category as the caller can read it (RLS), or null when they
+ * cannot see it at all. Used only to refuse fundraiser-specific configuration
+ * early with a clear sentence; the database re-checks every rule.
+ */
+async function categoryOf(collectionId: string): Promise<string | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("collections").select("category").eq("id", collectionId).maybeSingle();
+  return (data as { category: string } | null)?.category ?? null;
+}
+
 function revalidateCollection(slug: string, collectionSlug?: string): void {
   revalidatePath(`/c/${slug}/collections`);
   if (collectionSlug) revalidatePath(`/c/${slug}/collections/${collectionSlug}`);
@@ -133,28 +155,30 @@ export async function createCollectionAction(
   ActionResult & { collectionId?: string; collectionSlug?: string | undefined; feeModeError?: string | undefined }
 > {
   const parsed = createCollectionSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form and try again" };
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Check the form and try again", code: "VALIDATION" };
+  }
 
   // Optional: who bears the fees on the new collection. `app.create_collection`
   // copies the community's default; the wizard sends its own so the row
   // matches what the organiser is shown from the first save. Written here,
   // in the same request, rather than as a second round trip from the browser.
-  const requestedFeeMode =
+  const sentFeeMode =
     typeof input === "object" && input !== null && "feeMode" in input ? (input as { feeMode: unknown }).feeMode : undefined;
-  if (
-    requestedFeeMode !== undefined &&
-    requestedFeeMode !== "community_absorbs" &&
-    requestedFeeMode !== "contributor_pays"
-  ) {
-    return { error: "Say who bears the fees" };
+  if (sentFeeMode !== undefined && sentFeeMode !== "community_absorbs" && sentFeeMode !== "contributor_pays") {
+    return { error: "Say who bears the fees", code: "VALIDATION" };
   }
+  // Session 87: on a fundraiser the donor always pays the fees — whatever was
+  // sent, and whatever the community's default. The database enforces the
+  // same rule (20261206100000); this keeps the row right where it does not.
+  const requestedFeeMode = parsed.data.category === "fundraiser" ? "contributor_pays" : sentFeeMode;
 
   const caller = await requireCallerContext();
   const data = parsed.data;
 
   // Members-only is not available yet (product doc F1.8): nothing can serve or
   // take payment for it. Refused here, not only hidden in the form.
-  if (data.visibility === "members_only") return { error: MEMBERS_ONLY_UNAVAILABLE };
+  if (data.visibility === "members_only") return { error: MEMBERS_ONLY_UNAVAILABLE, code: "VALIDATION" };
 
   try {
     const collectionId = await createCollection(caller, {
@@ -198,7 +222,7 @@ export async function createCollectionAction(
     revalidateCollection(slug);
     return { ok: true, collectionId, collectionSlug: created?.slug as string | undefined, feeModeError };
   } catch (error) {
-    return { error: messageFrom(error, "Could not create the collection") };
+    return classifySaveFailure(error, "Could not create the collection");
   }
 }
 
@@ -208,7 +232,9 @@ export async function updateCollectionAction(
   input: unknown,
 ): Promise<ActionResult> {
   const parsed = updateCollectionSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form and try again" };
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Check the form and try again", code: "VALIDATION" };
+  }
 
   const caller = await requireCallerContext();
   const data = parsed.data;
@@ -222,7 +248,7 @@ export async function updateCollectionAction(
       .select("visibility")
       .eq("id", data.collectionId)
       .maybeSingle();
-    if (current?.visibility !== "members_only") return { error: MEMBERS_ONLY_UNAVAILABLE };
+    if (current?.visibility !== "members_only") return { error: MEMBERS_ONLY_UNAVAILABLE, code: "VALIDATION" };
   }
 
   try {
@@ -246,7 +272,7 @@ export async function updateCollectionAction(
       thankYouMessage: data.thankYouMessage,
     });
   } catch (error) {
-    return { error: messageFrom(error, "Could not save the collection") };
+    return classifySaveFailure(error, "Could not save the collection");
   }
   revalidateCollection(slug, collectionSlug);
   return { ok: true };
@@ -618,6 +644,13 @@ export async function setCollectionFieldsAction(
   const parsed = setCollectionFieldsSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the questions and try again" };
 
+  // Session 87: a fundraiser asks no extra questions. Removing ones saved
+  // before the rule (an empty list) is still allowed. The database refuses
+  // the same thing (20261206100000); this answers first, in plain words.
+  if (parsed.data.fields.length > 0 && (await categoryOf(parsed.data.collectionId)) === "fundraiser") {
+    return { error: "A fundraiser does not ask extra questions.", code: "VALIDATION" };
+  }
+
   const caller = await requireCallerContext();
   try {
     await setCollectionFields(caller, {
@@ -848,7 +881,9 @@ export async function deleteDraftCollectionAction(slug: string, collectionId: st
 // permission every other collection edit checks — the storage layer deliberately
 // knows nothing about who may touch which collection.
 
-async function assertMayEditCollection(collectionId: string): Promise<{ communityId: string } | { error: string }> {
+async function assertMayEditCollection(
+  collectionId: string,
+): Promise<{ communityId: string } | { error: string; code: SaveFailureCode }> {
   const supabase = await createClient();
 
   // RLS already limits this read to collections in communities the caller holds
@@ -859,46 +894,78 @@ async function assertMayEditCollection(collectionId: string): Promise<{ communit
     .eq("id", collectionId)
     .maybeSingle();
 
-  if (!data) return { error: "That collection could not be found" };
+  if (!data) return { error: "That collection could not be found", code: "NOT_FOUND" };
 
   const access = await getCommunityAccess(data.community_id as string);
   if (!hasPermission(access, "collection.draft")) {
-    return { error: "You do not have permission to change this collection" };
+    return { error: "You do not have permission to change this collection", code: "FORBIDDEN" };
   }
   if (["closed", "archived", "suspended"].includes(data.status as string)) {
-    return { error: `A ${data.status} collection cannot be edited` };
+    return { error: `A ${data.status} collection cannot be edited`, code: "VALIDATION" };
   }
 
   return { communityId: data.community_id as string };
 }
 
-export async function uploadCoverAction(
+/**
+ * Step 1 of a direct upload (lib/collection-image-upload.ts): checks the caller
+ * may edit this collection, then returns a one-time signed URL for an object
+ * path the SERVER chose inside this collection's folder. No image bytes pass
+ * through here — only the declared type and size — so no server-action body
+ * limit applies to a photograph, however large the bucket allows.
+ */
+export async function prepareCollectionImageUploadAction(
+  collectionId: string,
+  input: { kind: CollectionImageKind; contentType: string; size: number },
+): Promise<ActionResult & { signedUrl?: string; publicUrl?: string }> {
+  if (input?.kind !== "cover" && input?.kind !== "gallery") return { error: "Choose an image to upload", code: "VALIDATION" };
+  if (typeof input.contentType !== "string" || typeof input.size !== "number") {
+    return { error: "Choose an image to upload", code: "VALIDATION" };
+  }
+
+  const permitted = await assertMayEditCollection(collectionId);
+  if ("error" in permitted) return { error: permitted.error, code: permitted.code };
+
+  const prepared = await prepareCollectionImageUpload(permitted.communityId, collectionId, input.kind, {
+    contentType: input.contentType,
+    size: input.size,
+  });
+  if (prepared.error || !prepared.upload) {
+    return { error: prepared.error ?? "The upload could not be started. Try again.", code: "UPLOAD" };
+  }
+  return { ok: true, signedUrl: prepared.upload.signedUrl, publicUrl: prepared.upload.publicUrl };
+}
+
+/**
+ * Step 2 for a flyer/cover: attach an image the browser has uploaded. The URL
+ * is checked against this collection's folder and against storage itself, so
+ * a row never points at an upload that did not finish.
+ */
+export async function attachCoverAction(
   slug: string,
   collectionSlug: string,
   collectionId: string,
-  formData: FormData,
+  url: string,
 ): Promise<ActionResult & { url?: string }> {
+  if (typeof url !== "string") return { error: "Choose an image to upload", code: "VALIDATION" };
   const permitted = await assertMayEditCollection(collectionId);
-  if ("error" in permitted) return { error: permitted.error };
+  if ("error" in permitted) return { error: permitted.error, code: permitted.code };
 
-  const file = formData.get("cover");
-  if (!(file instanceof File)) return { error: "Choose an image to upload" };
-
-  const uploaded = await uploadCollectionCover(permitted.communityId, collectionId, file);
-  if (uploaded.error || !uploaded.url) return { error: uploaded.error ?? "The image could not be uploaded" };
+  const confirmed = await confirmCollectionImage(permitted.communityId, collectionId, "cover", url);
+  if (confirmed.error) return { error: confirmed.error, code: "UPLOAD" };
 
   const caller = await requireCallerContext();
   try {
-    await setCollectionCover(caller, { collectionId, coverImageUrl: uploaded.url });
+    await setCollectionCover(caller, { collectionId, coverImageUrl: url });
   } catch (error) {
     // The object is already in the bucket and now belongs to nothing, so it is
     // taken back out. Leaving it would be storage nobody can see or delete.
-    await removeCollectionCover(permitted.communityId, collectionId, uploaded.url);
-    return { error: messageFrom(error, "The image was uploaded but could not be attached") };
+    await removeCollectionCover(permitted.communityId, collectionId, url);
+    return classifySaveFailure(error, "The image was uploaded but could not be attached");
   }
 
   revalidateCollection(slug, collectionSlug);
-  return { ok: true, url: uploaded.url };
+  return { ok: true, url };
 }
 
 export async function removeCoverAction(
@@ -969,24 +1036,12 @@ export async function removeItemImageAction(collectionId: string, url: string): 
 // accepts only objects in this collection's own folder. Which objects to
 // delete afterwards is decided from what the DATABASE held before the save,
 // never from a list the browser sends.
+//
+// Session 87: images are uploaded straight to storage
+// (`prepareCollectionImageUploadAction`, kind "gallery"); this file no longer
+// receives their bytes.
 
 const GALLERY_MAX = 10;
-
-export async function uploadGalleryImageAction(
-  collectionId: string,
-  formData: FormData,
-): Promise<ActionResult & { url?: string }> {
-  const permitted = await assertMayEditCollection(collectionId);
-  if ("error" in permitted) return { error: permitted.error };
-
-  const file = formData.get("image");
-  if (!(file instanceof File)) return { error: "Choose an image to upload" };
-
-  const uploaded = await uploadGalleryImage(permitted.communityId, collectionId, file);
-  if (uploaded.error || !uploaded.url) return { error: uploaded.error ?? "The image could not be uploaded" };
-  // Not attached yet: the next setCollectionGalleryAction call does that.
-  return { ok: true, url: uploaded.url };
-}
 
 /** The gallery as stored: its rows, or — before any gallery was saved — the cover alone. */
 async function storedGallery(collectionId: string): Promise<string[]> {
@@ -1007,26 +1062,46 @@ export async function setCollectionGalleryAction(
   collectionId: string,
   urls: string[],
 ): Promise<ActionResult & { urls?: string[] }> {
-  if (!Array.isArray(urls) || urls.some((url) => typeof url !== "string")) return { error: "Those images could not be read" };
-  if (urls.length > GALLERY_MAX) return { error: `A campaign can show at most ${GALLERY_MAX} images` };
+  if (!Array.isArray(urls) || urls.some((url) => typeof url !== "string")) {
+    return { error: "Those images could not be read", code: "VALIDATION" };
+  }
+  if (urls.length > GALLERY_MAX) return { error: `A campaign can show at most ${GALLERY_MAX} images`, code: "VALIDATION" };
 
   const permitted = await assertMayEditCollection(collectionId);
-  if ("error" in permitted) return { error: permitted.error };
+  if ("error" in permitted) return { error: permitted.error, code: permitted.code };
 
   const before = await storedGallery(collectionId);
+
+  // Every image that is NEW to this gallery must be an upload that really
+  // finished, into this collection's own gallery folder. Checked before the
+  // write, so a failed or half-finished upload never becomes a row — and the
+  // stored gallery is left exactly as it was.
+  for (const url of urls.filter((url) => !before.includes(url))) {
+    const confirmed = await confirmCollectionImage(permitted.communityId, collectionId, "gallery", url);
+    if (confirmed.error) return { error: confirmed.error, code: "UPLOAD" };
+  }
+
   const caller = await requireCallerContext();
   try {
     await setCollectionGallery(caller, { collectionId, urls });
   } catch (error) {
-    return { error: messageFrom(error, "Could not save the images") };
+    return classifySaveFailure(error, "Could not save the images");
   }
 
-  // Objects that were in the gallery and no longer are. A failure here leaves
-  // an unreferenced object in storage, never a broken page, so it is logged
-  // rather than reported as a failed save.
+  // Objects that were in the gallery and no longer are — removed only AFTER
+  // the new list is stored, so a replacement never leaves the page without
+  // its old image first. A failure here leaves an unreferenced object in
+  // storage, never a broken page, so it is logged rather than reported.
   for (const url of before.filter((url) => !urls.includes(url))) {
     const removed = await removeCollectionCover(permitted.communityId, collectionId, url);
     if (removed.error) console.error(JSON.stringify({ msg: "gallery_object_not_removed", collectionId }));
+  }
+  // Uploads abandoned between the PUT and a save (closed tab, lost
+  // connection), at least a day old and referenced by nothing.
+  try {
+    await sweepAbandonedGalleryUploads(permitted.communityId, collectionId, urls);
+  } catch {
+    console.error(JSON.stringify({ msg: "gallery_sweep_failed", collectionId }));
   }
 
   revalidateCollection(slug, collectionSlug);
@@ -1247,14 +1322,19 @@ export async function setCollectionFeeModeAction(
   input: { collectionId: string; feeMode: "community_absorbs" | "contributor_pays" },
 ): Promise<ActionResult> {
   if (input.feeMode !== "community_absorbs" && input.feeMode !== "contributor_pays") {
-    return { error: "Say who bears the fees" };
+    return { error: "Say who bears the fees", code: "VALIDATION" };
+  }
+  // Session 87: on a fundraiser the donor always pays the fees. Refused here
+  // for a clear answer; the database refuses it too (20261206100000).
+  if (input.feeMode === "community_absorbs" && (await categoryOf(input.collectionId)) === "fundraiser") {
+    return { error: "On a fundraiser the donor always pays the fees.", code: "VALIDATION" };
   }
 
   const caller = await requireCallerContext();
   try {
     await setCollectionFeeMode(caller, input);
   } catch (error) {
-    return { error: messageFrom(error, "Could not save who pays the fees") };
+    return classifySaveFailure(error, "Could not save who pays the fees");
   }
   revalidateCollection(slug, collectionSlug);
   return { ok: true };
