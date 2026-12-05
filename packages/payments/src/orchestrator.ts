@@ -60,6 +60,8 @@ export interface StartCheckoutInput {
   memberId: string | null;
   /** M10: the membership-pass token from the server's pass cookie; null on open collections. Forwarded unchanged. */
   accessToken: string | null;
+  /** Recurring only: the member's chosen open period (20261202100000). Null/absent pays the newest open period. Forwarded unchanged. */
+  cycleKey?: string | null;
   contributorName: string;
   contributorEmail: string;
   contributorPhone: string;
@@ -72,10 +74,20 @@ export type StartCheckoutResult =
   | { outcome: "ok"; attemptId: string; reference: string; checkoutUrl: string; fees: FeeBreakdown }
   /** The checkout key belongs to an attempt that failed or expired. The client must start a new checkout. */
   | { outcome: "checkout_ended" }
-  /** The checkout key belongs to an attempt the provider already took money for. */
+  /** The checkout key belongs to an attempt the provider took money for and Kolekto recorded (captured/completed). */
   | { outcome: "already_paid" }
+  /**
+   * The checkout key belongs to an attempt parked for review (needs_review):
+   * not confirmed, not applied. The contributor must not be told it was received.
+   */
+  | { outcome: "under_review" }
   | { outcome: "db_error"; code: string }
-  | { outcome: "provider_refused" }
+  /**
+   * The provider would not start the payment. `invalid_email`: it refused the
+   * contributor's email address (Paystack: invalid_params, "\"email\" must be a
+   * valid email" — observed 2026-12-02), so the contributor can correct it.
+   */
+  | { outcome: "provider_refused"; reason?: "invalid_email" }
   /** The provider did not answer. The attempt stays `created`; retrying with the same key resumes it (D-27). */
   | { outcome: "provider_unavailable"; reason: string }
   | { outcome: "misconfigured"; reason: string };
@@ -165,6 +177,7 @@ export async function startCheckout(ctx: PaymentContext, input: StartCheckoutInp
       feeBearer: fees.bearer === "contributor" ? "contributor_pays" : "community_absorbs",
       feeScheduleVersion: fees.scheduleVersion,
       accessToken: input.accessToken,
+      cycleKey: input.cycleKey ?? null,
     });
   } catch (error) {
     if (error instanceof DatabaseError) return { outcome: "db_error", code: error.code };
@@ -175,6 +188,7 @@ export async function startCheckout(ctx: PaymentContext, input: StartCheckoutInp
   // database has already checked that its contribution, total and member equal
   // this request's, so `fees` here equals the frozen breakdown (D-16).
   if (attempt.status === "failed" || attempt.status === "expired") return { outcome: "checkout_ended" };
+  if (attempt.status === "needs_review") return { outcome: "under_review" };
   if (attempt.status !== "created" && attempt.status !== "initialized") return { outcome: "already_paid" };
 
   // Initialization is idempotent on the reference, so a reused attempt gets
@@ -202,7 +216,7 @@ export async function startCheckout(ctx: PaymentContext, input: StartCheckoutInp
 
   if (providerResult.outcome === "refused") {
     await markPaymentAttemptFailed(ctx.db, attempt.attempt_id, providerResult.providerCode ?? "initialization_refused");
-    return { outcome: "provider_refused" };
+    return isEmailRefusal(providerResult) ? { outcome: "provider_refused", reason: "invalid_email" } : { outcome: "provider_refused" };
   }
 
   // unknown, or not_found on an initialize: we do not know whether a checkout
@@ -211,6 +225,18 @@ export async function startCheckout(ctx: PaymentContext, input: StartCheckoutInp
     outcome: "provider_unavailable",
     reason: providerResult.outcome === "unknown" ? providerResult.reason : "initialize_not_found",
   };
+}
+
+/**
+ * Whether an initialize refusal is about the contributor's email address.
+ * Read from the provider's own message (never shown to anyone): Paystack
+ * answers a bad address with code `invalid_params` and the message
+ * "\"email\" must be a valid email". Kolekto's own validation stays
+ * permissive; the provider decides, and the contributor is told which field
+ * to fix before any checkout page is opened.
+ */
+export function isEmailRefusal(refusal: { providerCode: string | null; message: string }): boolean {
+  return /\bemail\b/i.test(refusal.message);
 }
 
 // ── Verification + capture ──────────────────────────────────────────────────

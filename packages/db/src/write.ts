@@ -1061,14 +1061,27 @@ export interface CollectionCycle {
 /**
  * Opens the next period of a recurring collection.
  *
- * Manual on purpose (§38): the obligations a new month brings are money people
- * owe, and nothing in this phase creates that while no one is looking.
+ * Periods also open by themselves on their start date (20261202100000); this
+ * opens the next one now, ahead of its date, and asks the audience for it.
  */
 export async function openCollectionCycle(caller: CallerContext, collectionId: string): Promise<CollectionCycle> {
   const [row] = await call(caller, (tx) =>
     tx<CollectionCycle[]>`select * from app.open_collection_cycle(${collectionId})`,
   );
   return row!;
+}
+
+/**
+ * Opens every period of a recurring collection whose start date has arrived
+ * (app.open_due_collection_periods, 20261203100200) — what the worker's job
+ * does, for this one collection, now. Never opens a period ahead of its date.
+ * Returns how many opened; 0 for anything that is not an active recurring plan.
+ */
+export async function openDueCollectionPeriods(caller: CallerContext, collectionId: string): Promise<number> {
+  const [row] = await call(caller, (tx) =>
+    tx<{ opened: number }[]>`select app.open_due_collection_periods(${collectionId}) as opened`,
+  );
+  return row!.opened;
 }
 
 /**

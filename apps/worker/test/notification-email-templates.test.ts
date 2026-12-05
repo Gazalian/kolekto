@@ -6,9 +6,11 @@ import {
   canSend,
   collectionUrl,
   describeChanges,
+  describeOutstandingPeriod,
   escapeHtml,
   formatDeadline,
   hasTemplate,
+  markdownToPlain,
   renderTemplate,
   buildTemplatedMessage,
   type EventContext,
@@ -511,6 +513,84 @@ describe("collection announcement templates", () => {
     assert.ok(!/@/.test(r.text.replace(/https?:\/\/\S+/g, "")), "no address in the body");
   });
 
+  const onePeriod = (overdue: boolean, today: string): EventContext => ({
+    ...ctx("collection.remind_unpaid", {
+      recurring_outstanding: {
+        recurring: true,
+        count: 1,
+        total_kobo: 500000,
+        periods: [{ label: "January 2027", amount_kobo: 500000, due_on: "2027-01-05", overdue }],
+      },
+    }),
+    today,
+  });
+
+  it("recurring reminder: one overdue period says overdue, in the subject and the body", () => {
+    const r = renderTemplate(onePeriod(true, "2027-01-20"))!;
+    assert.equal(r.subject, "Overdue payment: Annual Dues");
+    for (const part of [
+      "your contribution to Annual Dues for January 2027 is overdue. It was due on 5 January 2027.",
+      "Amount due: ₦5,000.00",
+      "Due date: 5 January 2027 (overdue)",
+      "Pay now: https://app.kolekto.example/kwasu/annual-dues",
+    ]) {
+      assert.ok(r.text.includes(part), part);
+    }
+    assert.ok(!r.text.includes("Deadline:"), "the collection-wide deadline is not shown");
+  });
+
+  it("recurring reminder: one period not yet overdue says when it is due", () => {
+    const upcoming = renderTemplate(onePeriod(false, "2027-01-02"))!;
+    assert.equal(upcoming.subject, "Payment reminder: Annual Dues");
+    assert.ok(upcoming.text.includes("your contribution to Annual Dues for January 2027 is due on 5 January 2027."), upcoming.text);
+    assert.ok(upcoming.text.includes("Due date: 5 January 2027"));
+    assert.ok(!/overdue|outstanding/.test(upcoming.text), "an upcoming payment is neither overdue nor outstanding");
+
+    const today = renderTemplate(onePeriod(false, "2027-01-05"))!;
+    assert.ok(today.text.includes("for January 2027 is due today."), today.text);
+    assert.ok(today.text.includes("Due date: 5 January 2027 (today)"));
+
+    // Past the due date but inside the grace days: late, not yet overdue.
+    const grace = renderTemplate(onePeriod(false, "2027-01-07"))!;
+    assert.ok(grace.text.includes("for January 2027 was due on 5 January 2027 and is still outstanding."), grace.text);
+    assert.ok(!grace.text.includes("overdue"));
+  });
+
+  it("describeOutstandingPeriod: no due date falls back to outstanding", () => {
+    assert.deepEqual(describeOutstandingPeriod({ dueOn: "", overdue: false }, "2027-01-05"), { lead: "is still outstanding", dueRow: "" });
+    assert.deepEqual(describeOutstandingPeriod({ dueOn: "", overdue: true }, "2027-01-05"), { lead: "is overdue", dueRow: "" });
+  });
+
+  it("recurring reminder: several periods are listed with a total", () => {
+    const r = renderTemplate(
+      ctx("collection.remind_unpaid", {
+        recurring_outstanding: {
+          recurring: true,
+          count: 2,
+          total_kobo: 1000000,
+          periods: [
+            { label: "February 2027", amount_kobo: 500000, due_on: "2027-02-05", overdue: true },
+            { label: "March 2027", amount_kobo: 500000, due_on: "2027-03-05", overdue: false },
+          ],
+        },
+      }),
+    )!;
+    for (const part of [
+      "your contributions to Annual Dues for February 2027 and March 2027 are still outstanding",
+      "Outstanding periods: 2",
+      "Total amount due: ₦10,000.00",
+      "February 2027: ₦5,000.00 · due 5 February 2027 · overdue",
+      "March 2027: ₦5,000.00 · due 5 March 2027",
+    ]) {
+      assert.ok(r.text.includes(part), part);
+    }
+  });
+
+  it("recurring reminder: a malformed outstanding block falls back to the one-time wording", () => {
+    const r = renderTemplate(ctx("collection.remind_unpaid", { recurring_outstanding: { recurring: true, periods: [{ label: "x" }] } }))!;
+    assert.ok(r.text.includes("You haven't contributed to Annual Dues yet."));
+  });
+
   it("payment reminder: open-amount collection says contribute, and no link means no email", () => {
     assert.ok(renderTemplate(ctx("collection.remind_unpaid", { amount_model: "open", fixed_amount_kobo: null }))!.text.includes("Contribute now: "));
     assert.equal(renderTemplate(ctx("collection.remind_unpaid", {}, null)), null);
@@ -530,6 +610,13 @@ describe("collection announcement templates", () => {
     const r = renderTemplate(ctx("collection.publish", { amount_model: "open", deadline_at: null }))!;
     assert.ok(!r.text.includes("Amount:"));
     assert.ok(!r.text.includes("Deadline:"));
+  });
+
+  it("shows a Markdown description (the web editor's format) as plain words", () => {
+    const r = renderTemplate(ctx("collection.publish", { collection_description: "**Dues** for [2027](https://example.com/y)" }))!;
+    assert.ok(r.text.includes("Dues for 2027 (https://example.com/y)"));
+    assert.ok(!r.text.includes("**"));
+    assert.ok(!r.html.includes("**"));
   });
 
   it("escapes every collection-controlled value in HTML and strips line breaks from the subject", () => {
@@ -582,6 +669,23 @@ describe("brand header", () => {
       const h = brandHeader(base);
       assert.ok(!h.includes("<img"), String(base));
       assert.ok(h.includes(">Kolekto<"));
+    }
+  });
+});
+
+// ── markdownToPlain ─────────────────────────────────────────────────────────
+
+describe("markdownToPlain — a stored description, read in an email", () => {
+  it("takes out formatting marks and keeps the words", () => {
+    assert.equal(markdownToPlain("**Dues** for 2027, ~~old~~ *new*"), "Dues for 2027, old new");
+    assert.equal(markdownToPlain("## What it covers\n- Hall\n- Food"), "What it covers\n- Hall\n- Food");
+    assert.equal(markdownToPlain("See [the form](https://example.com/f)."), "See the form (https://example.com/f).");
+    assert.equal(markdownToPlain("Item 2\. is next"), "Item 2. is next");
+  });
+
+  it("leaves plain text, as every description before the editor was, alone", () => {
+    for (const plain of ["Dues for the 2027 year.", "snake_case and a*b*c stay", "Pay 5 * 3 = 15 each", "<img src=x>"]) {
+      assert.equal(markdownToPlain(plain), plain);
     }
   });
 });

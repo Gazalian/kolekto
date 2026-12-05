@@ -27,8 +27,10 @@ function viewFor(result: ConfirmPaymentResult): View {
     case "needs_review":
       return {
         status: "review",
+        // Session 80: needs_review is not "received" — it is neither confirmed
+        // nor applied, and only Kolekto (not the organiser) can resolve it.
         message:
-          "We received your payment. The organiser needs to check it before it is applied, so it is not confirmed yet. You do not need to pay again; we will email you.",
+          "Your payment needs to be verified before it can be applied, so it is not confirmed yet. Please don't pay again. Kolekto is looking into it and will email you once it is resolved.",
       };
     case "pending":
       return {
@@ -40,7 +42,8 @@ function viewFor(result: ConfirmPaymentResult): View {
       if (result.failureCode === "abandoned") {
         return {
           status: "abandoned",
-          message: "This payment was not completed within 30 minutes, so it was cancelled. No payment was received. You can start a new payment.",
+          message:
+            "This payment was not completed within the 30 minutes allowed, so we closed it. We have not received a payment for it. You can start a new payment.",
         };
       }
       return { status: "failed", message: "Your bank did not confirm this payment, so it was not applied. Try again." };
@@ -149,11 +152,12 @@ export function PaymentCallback({
   }, [reference, communitySlug, collectionSlug]);
 
   return (
-    <main className="flex min-h-svh flex-col items-center justify-start bg-[var(--color-bg)] px-4 pt-16 pb-12 sm:pt-24">
+    <main className="relative isolate flex min-h-svh flex-col items-center justify-start bg-[var(--color-bg)] px-4 pt-16 pb-12 sm:pt-24">
+      <div aria-hidden="true" className="k-ink-pattern absolute inset-x-0 top-0 -z-10 h-56 bg-[var(--color-ink)] sm:h-72" />
       <div className="w-full max-w-md">
         {/* Status card */}
         <div
-          className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[var(--shadow-md)] sm:p-8"
+          className="k-rise rounded-[28px] bg-[var(--color-surface)] p-6 shadow-[var(--shadow-lg)] sm:p-8"
           role="status"
           aria-live="polite"
         >
@@ -161,7 +165,7 @@ export function PaymentCallback({
             <StatusMedallion status={view.status} />
           </div>
 
-          <h1 className="text-center text-[28px] font-bold leading-[34px] tracking-[-0.02em] text-[var(--color-text)]">
+          <h1 className="text-center text-[30px] font-extrabold leading-[36px] tracking-[-0.035em] text-[var(--color-text)]">
             {HEADINGS[view.status]}
           </h1>
 

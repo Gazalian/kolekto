@@ -318,6 +318,12 @@ export interface CollectionRecurrence {
   interval_count: number;
   starts_on: string;
   due_after_days: number;
+  /** 20261202100000: days after the due date before an unpaid period is overdue. */
+  grace_days: number;
+  /** The last period is the last one starting on or before this date. */
+  ends_on: string | null;
+  /** How many periods the plan runs for. At most one of ends_on / period_count. */
+  period_count: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -333,6 +339,9 @@ export interface CollectionCycleRow {
   period_start: string;
   period_end: string;
   due_at: string | null;
+  /** The Lagos date the period's payment is due, snapshotted when it opened. */
+  due_on: string;
+  grace_days: number;
   opened_by: string | null;
   opened_at: string;
   closed_at: string | null;

@@ -24,6 +24,7 @@ import {
   setCollectionFieldsAction,
   setCollectionItemsAction,
   setCollectionRecurrenceAction,
+  updateRecurringPlanAction,
   setCollectionStoryAction,
   setCollectionSuggestedAmountsAction,
   setCollectionTiersAction,
@@ -628,12 +629,24 @@ export function NewCollectionForm({
         setCollectionRecurrenceAction(slug, row.slug, {
           collectionId: row.id,
           frequency: recurrence.frequency,
-          intervalCount: Number(recurrence.intervalCount) || 1,
+          intervalCount: Number(recurrence.intervalCount),
           ...(recurrence.startsOn ? { startsOn: recurrence.startsOn } : {}),
           dueAfterDays: Number(recurrence.dueAfterDays) || 0,
         }),
       );
       if (!ok) return null;
+      // The plan's terms (grace, end) live beside the schedule. A draft's
+      // amount is part of its details, so none is sent here.
+      const terms = await save("the plan's end and grace period", () =>
+        updateRecurringPlanAction(slug, row.slug, {
+          collectionId: row.id,
+          dueAfterDays: Number(recurrence.dueAfterDays) || 0,
+          graceDays: Number(recurrence.graceDays) || 0,
+          endsOn: recurrence.endMode === "date" && recurrence.endsOn ? recurrence.endsOn : null,
+          periodCount: recurrence.endMode === "count" && recurrence.periodCount ? Number(recurrence.periodCount) : null,
+        }),
+      );
+      if (!terms) return null;
     }
 
     // Configuration, not a charge. Nothing here records or moves money.
@@ -1058,7 +1071,7 @@ export function NewCollectionForm({
       {shows("schedule") && (
         <section data-section="schedule" className="flex flex-col gap-3">
           {asksSeveral && <SectionTitle>How often</SectionTitle>}
-          <RecurrenceEditor recurrence={recurrence} onChange={setRecurrence} />
+          <RecurrenceEditor recurrence={recurrence} onChange={setRecurrence} amount={fixedAmount} />
         </section>
       )}
 

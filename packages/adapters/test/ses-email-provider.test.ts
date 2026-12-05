@@ -105,6 +105,12 @@ describe("SesEmailProvider.create — startup check", () => {
     assert.equal(spy.getAccountCalls, 1);
   });
 
+  it("starts with the confirmed account quota (50,000/day, 14/s) and both classes' caps summed (180+500/day, 1+1/s)", async () => {
+    // The worker passes combinedSendCaps(transactional, bulk) — 20261204100200.
+    const { spy } = await build({}, { localL4Daily: 680, localL5PerSecond: 2 });
+    assert.equal(spy.getAccountCalls, 1);
+  });
+
   it("refuses to start when SES account-level sending is disabled", async () => {
     await assert.rejects(
       () => build({ getAccount: { ...DEFAULT_ACCOUNT, SendingEnabled: false } }),

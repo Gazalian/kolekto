@@ -86,6 +86,10 @@ async function scanLines(files, onLine) {
 }
 
 // ── 1. Money is bigint kobo (ADR 0003) ──────────────────────────────────────
+const SQL_TYPE_AFTER_WORD = /\b(\w+)\s+(numeric|decimal|real|double\s+precision|money)\b/gi;
+/** Words after which a type word is a relation's name, not a column type. */
+const RELATION_KEYWORDS = new Set(["from", "join", "into", "update", "table", "lateral", "with"]);
+
 async function ruleNoFloatMoney() {
   const files = await collect([".ts", ".tsx"], join(ROOT, "packages"));
   files.push(...(await collect([".ts", ".tsx"], join(ROOT, "apps"))));
@@ -122,8 +126,13 @@ async function ruleNoFloatMoney() {
         .replace(/'(?:[^']|'')*'/g, "''"); // single-quoted literal
 
       // A type only counts when it follows an identifier, i.e. a column
-      // definition — not when the word appears in prose that survived stripping.
-      if (/\b\w+\s+(numeric|decimal|real|double\s+precision|money)\b/i.test(code)) {
+      // definition — not when the word appears in prose that survived stripping,
+      // and not when the "identifier" is a keyword that introduces a RELATION:
+      // `left join money m` / `from money` name a table or CTE called money,
+      // not a column of type money. Casts (`x as numeric`, `x::numeric`) and
+      // column definitions are still caught.
+      for (const match of code.matchAll(SQL_TYPE_AFTER_WORD)) {
+        if (RELATION_KEYWORDS.has(match[1].toLowerCase())) continue;
         fail(
           "money-is-kobo",
           file,
@@ -131,6 +140,7 @@ async function ruleNoFloatMoney() {
           text,
           "money columns are bigint kobo (the app.kobo domain), never numeric or floating point",
         );
+        break;
       }
     });
   }

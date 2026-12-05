@@ -425,7 +425,8 @@ select is(
 
 select ok(
   (select prosrc ~ 'from public\.members where id = p_member_id for share'
-   from pg_proc where oid = 'app.create_payment_attempt(uuid, text, text, text, uuid, text, text, text, jsonb, text[], jsonb, bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint, public.fee_mode, text, text)'::regprocedure),
+   -- 24 arguments since 20261202100000 (p_cycle_key).
+   from pg_proc where oid = 'app.create_payment_attempt(uuid, text, text, text, uuid, text, text, text, jsonb, text[], jsonb, bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint, public.fee_mode, text, text, text)'::regprocedure),
   'checkout still share-locks the member row (M10), the lock these functions now conflict with'
 );
 

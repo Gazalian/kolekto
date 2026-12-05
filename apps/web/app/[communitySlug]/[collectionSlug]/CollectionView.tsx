@@ -4,6 +4,7 @@ import { isOpenForContributions, lagosCalendarDate, type ContributionWindowStatu
 import { ImageGallery, ZoomableImage } from "../../../components/ImageViewer.tsx";
 import { naira } from "../../../lib/collection-display.ts";
 import { donationPresets, quantityCeiling } from "../../../lib/fundraising.ts";
+import { describePublicDue } from "../../../lib/recurring-due.ts";
 import { RichText } from "../../../lib/rich-text.tsx";
 import { ContributeForm } from "./ContributeForm.tsx";
 import {
@@ -66,6 +67,12 @@ export interface CollectionViewData {
   recurrence_frequency?: "weekly" | "monthly" | "quarterly" | "yearly" | null;
   recurrence_interval?: number | null;
   recurrence_due_after_days?: number | null;
+  /** 20261204100300: the plan's first period start, end date and period count (Lagos `YYYY-MM-DD`). */
+  recurrence_starts_on?: string | null;
+  recurrence_ends_on?: string | null;
+  recurrence_period_count?: number | null;
+  recurrence_next_open_due_on?: string | null;
+  recurrence_last_opened_on?: string | null;
 }
 
 export interface CollectionViewTier {
@@ -181,6 +188,24 @@ export function CollectionView({
   const dateWindow = windowFor(collection, now);
   const upcoming = collection.status === "scheduled" || (!dateWindow.open && dateWindow.reason === "not_yet_open");
   const endedByDate = collection.status === "active" && !dateWindow.open && dateWindow.reason === "closed";
+  // A recurring plan's due rule and next due date, as Lagos calendar dates.
+  // No next date is offered once the collection has closed.
+  const recurringDue =
+    collection.schedule === "recurring" && typeof collection.recurrence_due_after_days === "number"
+      ? describePublicDue(
+          {
+            frequency: collection.recurrence_frequency,
+            interval: collection.recurrence_interval,
+            dueAfterDays: collection.recurrence_due_after_days,
+            startsOn: collection.recurrence_starts_on,
+            endsOn: collection.recurrence_ends_on,
+            periodCount: collection.recurrence_period_count,
+            nextOpenDueOn: collection.recurrence_next_open_due_on,
+            lastOpenedOn: collection.recurrence_last_opened_on,
+          },
+          lagosCalendarDate(now),
+        )
+      : null;
   const acceptsContributions = collection.status === "active" && dateWindow.open;
   // When the event is, which is a different date from when the collection stops
   // selling tickets for it.
@@ -604,14 +629,15 @@ export function CollectionView({
                   <dd className="font-bold text-[var(--color-text)]">{naira(collection.fixed_amount_kobo)}</dd>
                 </div>
               )}
-              {typeof collection.recurrence_due_after_days === "number" && (
+              {recurringDue && (
                 <div className="flex flex-col gap-1 bg-[var(--color-surface)] px-4 py-3">
                   <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--color-text-muted)]">Due</dt>
-                  <dd className="font-bold text-[var(--color-text)]">
-                    {collection.recurrence_due_after_days === 0
-                      ? "When the period opens"
-                      : `${collection.recurrence_due_after_days} days after the period opens`}
-                  </dd>
+                  {/* A real date, not an offset: the rule and the next due date,
+                      as Lagos calendar dates (20261204100300). */}
+                  <dd className="font-bold text-[var(--color-text)]">{recurringDue.rule}</dd>
+                  {recurringDue.next && !endedByDate && collection.status !== "closed" && (
+                    <dd className="text-xs text-[var(--color-text-muted)]">Next payment due {recurringDue.next}</dd>
+                  )}
                 </div>
               )}
             </dl>

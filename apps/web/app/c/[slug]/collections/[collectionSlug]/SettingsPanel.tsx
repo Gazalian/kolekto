@@ -13,12 +13,10 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   deleteDraftCollectionAction,
-  openCollectionCycleAction,
   setCollectionActivityVisibilityAction,
   setCollectionEventAction,
   setCollectionFieldsAction,
   setCollectionItemsAction,
-  setCollectionRecurrenceAction,
   setCollectionStoryAction,
   setCollectionSuggestedAmountsAction,
   setCollectionTiersAction,
@@ -31,7 +29,7 @@ import { CoverUploader } from "../CoverUploader.tsx";
 import { GalleryEditor } from "../GalleryEditor.tsx";
 import { EventEditor, type EventDraft } from "../EventEditor.tsx";
 import { ItemsEditor, itemsToPayload, type ItemDraft } from "../ItemsEditor.tsx";
-import { RecurrenceEditor, type RecurrenceDraft } from "../RecurrenceEditor.tsx";
+import { RecurringPlanSettings } from "./RecurringPlanSettings.tsx";
 import { DESCRIPTION_MAX_LENGTH } from "../new/readiness.ts";
 import { RichTextField } from "../../../../../components/RichTextField.tsx";
 import { StoryEditor, type StoryDraft } from "../StoryEditor.tsx";
@@ -70,8 +68,11 @@ export function SettingsPanel({
   recurrence,
   cycles,
   canEdit,
+  canChangeAmount = false,
   galleryUrls = [],
 }: {
+  /** collection.change_amount (second approver for a recurring plan's amount). */
+  canChangeAmount?: boolean;
   /** A fundraiser's saved gallery, in order. Empty before one is saved (the cover then stands alone). */
   galleryUrls?: string[];
   slug: string;
@@ -150,12 +151,6 @@ export function SettingsPanel({
     why: collection.story_why ?? "",
     impact: collection.story_impact ?? "",
   });
-  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft>({
-    frequency: recurrence?.frequency ?? "monthly",
-    intervalCount: String(recurrence?.interval_count ?? 1),
-    startsOn: recurrence?.starts_on ?? "",
-    dueAfterDays: String(recurrence?.due_after_days ?? 0),
-  });
 
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -225,10 +220,16 @@ export function SettingsPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      {!isDraft && !isFinished && (
+      {!isDraft && !isFinished && collection.schedule !== "recurring" && (
         <Banner tone="info">
           This collection is published, so what it asks people to pay is fixed. Its wording, dates and visibility can
           still be changed. Changing an amount after publication needs a second approver, which is not built yet.
+        </Banner>
+      )}
+      {!isDraft && !isFinished && collection.schedule === "recurring" && (
+        <Banner tone="info">
+          This plan is published. Its wording and visibility can still be changed here, and its amount, due date,
+          grace and end under “The plan” — those apply to periods that have not opened yet.
         </Banner>
       )}
       {isFinished && (
@@ -597,90 +598,13 @@ export function SettingsPanel({
       )}
 
       {collection.schedule === "recurring" && (
-        <Card>
-          <CardBody className="flex flex-col gap-4">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">How this repeats</h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                {isDraft
-                  ? "Set before you publish. Members agree to a schedule, so it cannot change afterwards."
-                  : "Fixed, because members agreed to it. Close this collection and start another if it has to change."}
-              </p>
-            </div>
-
-            {isDraft ? (
-              <>
-                <RecurrenceEditor recurrence={recurrenceDraft} onChange={setRecurrenceDraft} />
-                <Button
-                  variant="secondary"
-                  loading={isPending}
-                  onClick={() =>
-                    save("Schedule saved.", () =>
-                      setCollectionRecurrenceAction(slug, collection.slug, {
-                        collectionId: collection.id,
-                        frequency: recurrenceDraft.frequency,
-                        intervalCount: Number(recurrenceDraft.intervalCount) || 1,
-                        ...(recurrenceDraft.startsOn ? { startsOn: recurrenceDraft.startsOn } : {}),
-                        dueAfterDays: Number(recurrenceDraft.dueAfterDays) || 0,
-                      }),
-                    )
-                  }
-                >
-                  Save schedule
-                </Button>
-              </>
-            ) : (
-              <>
-                <p className="text-sm text-[var(--color-text)]">
-                  {recurrence
-                    ? `${recurrence.frequency}, every ${recurrence.interval_count}, from ${recurrence.starts_on}`
-                    : "No schedule was set before this collection was published."}
-                </p>
-
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium text-[var(--color-text)]">Periods</p>
-                  {cycles.length === 0 ? (
-                    <p className="text-sm text-[var(--color-text-muted)]">No period has been opened yet.</p>
-                  ) : (
-                    <ul className="flex flex-col gap-1 text-sm text-[var(--color-text-muted)]">
-                      {cycles.map((cycle) => (
-                        <li key={cycle.id}>
-                          {cycle.cycle_key} — {cycle.period_start} to {cycle.period_end}
-                          {cycle.closed_at && " (closed)"}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Opening a period does not ask anyone for money. You add that period&apos;s obligations from the
-                    Members tab, as a separate step.
-                  </p>
-                </div>
-
-                {!isFinished && recurrence && (
-                  <Button
-                    variant="secondary"
-                    loading={isPending}
-                    onClick={() => {
-                      setMessage(null);
-                      startTransition(async () => {
-                        const result = await openCollectionCycleAction(slug, collection.slug, collection.id);
-                        setMessage(
-                          result.error
-                            ? { tone: "danger", text: result.error }
-                            : { tone: "success", text: `Opened ${result.cycleKey}.` },
-                        );
-                        if (!result.error) router.refresh();
-                      });
-                    }}
-                  >
-                    Open the next period
-                  </Button>
-                )}
-              </>
-            )}
-          </CardBody>
-        </Card>
+        <RecurringPlanSettings
+          slug={slug}
+          collection={collection}
+          recurrence={recurrence}
+          cycles={cycles}
+          canChangeAmount={canChangeAmount}
+        />
       )}
 
       <Card>

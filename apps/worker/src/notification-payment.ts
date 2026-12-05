@@ -62,6 +62,28 @@ export function paymentDedupeKey(action: PaymentAction, attemptId: string): stri
   return `${DEDUPE_PREFIX[action]}:${attemptId}`;
 }
 
+/**
+ * Why a payment email would no longer be true, given the attempt's status now
+ * (null = still true). Mirrors app.recheck_delivery_eligibility
+ * (20261205100200), which re-checks at send time:
+ *   · "Payment started"    — only while created/initialized
+ *   · "Payment not completed — we have not received a payment" — false once money
+ *     is recorded for the attempt (captured, completed, needs_review)
+ *   · "Payment being verified" — stale once captured/completed
+ * The receipt never goes stale.
+ */
+export function stalePaymentEmailReason(
+  action: PaymentAction,
+  status: string,
+): "payment_no_longer_in_progress" | "payment_no_longer_failed" | "payment_no_longer_under_review" | null {
+  if (action === "payment.initialized" && status !== "created" && status !== "initialized") return "payment_no_longer_in_progress";
+  if (action === "payment.failed" && (status === "captured" || status === "completed" || status === "needs_review")) {
+    return "payment_no_longer_failed";
+  }
+  if (action === "payment.needs_review" && (status === "captured" || status === "completed")) return "payment_no_longer_under_review";
+  return null;
+}
+
 /** The row app.payment_notification_context returns. bigint columns arrive as strings. */
 export interface PaymentContextRow {
   readonly attempt_id: string;
@@ -204,6 +226,25 @@ export async function processPaymentEvent(tx: Db, msg: AuditMessage, action: Pay
   const [event] = await tx<{ id: string }[]>`select id from public.notification_events where event_key = ${key}`;
   if (!event) return { kind: "processed", email: { kind: "no_row" } };
   if (!ctx) return { kind: "processed", email: { kind: "no_row" } };
+
+  // Session 80/81: a payment email is only true while the attempt is still in
+  // the state it describes. A late or retried message for an attempt that has
+  // moved on writes a skipped row instead of an email. The authoritative check
+  // is at send time (app.recheck_delivery_eligibility, 20261205100200), which
+  // also covers a payment that moves on after this point.
+  const stale = stalePaymentEmailReason(action, ctx.status);
+  if (stale) {
+    await tx`
+      insert into public.notification_deliveries (
+        notification_event_id, community_id, channel, status, error_code, send_class, communication_category
+      ) values (
+        ${event.id}::uuid, ${msg.community_id}::uuid, 'email', 'skipped', ${stale},
+        'transactional', 'essential'
+      )
+      on conflict do nothing
+    `;
+    return { kind: "processed", email: { kind: "skipped", reason: stale } };
+  }
 
   const address = (ctx.contributor_email ?? "").trim();
   if (!isValidEmailAddress(address)) {

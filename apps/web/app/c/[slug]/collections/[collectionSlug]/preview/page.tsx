@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
-import { getPublicCollectionProgress } from "@kolekto/db";
+import { getPublicCollectionProgress, getRecurringOpenedPeriodDates } from "@kolekto/db";
 import { CollectionView } from "../../../../../[communitySlug]/[collectionSlug]/CollectionView.tsx";
 import { PreviewFrame } from "./PreviewFrame.tsx";
+import { requireCallerContext } from "../../../../../../lib/caller.ts";
 import { getCommunityAccess, hasPermission } from "../../../../../../lib/permissions.ts";
 import { createClient } from "../../../../../../lib/supabase/server.ts";
 
@@ -54,7 +55,8 @@ export default async function CollectionPreviewPage({
   if (!hasPermission(access, "collection.draft")) notFound();
 
   const isFundraiser = collection.category === "fundraiser";
-  const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }, { data: images }, progress] = await Promise.all([
+  const isRecurring = collection.schedule === "recurring";
+  const [{ data: tiers }, { data: items }, { data: fields }, { data: recurrence }, { data: images }, progress, opened] = await Promise.all([
     supabase.from("collection_tiers").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_items").select("*").eq("collection_id", collection.id).order("sort_order"),
     supabase.from("collection_fields").select("*").eq("collection_id", collection.id).order("sort_order"),
@@ -64,6 +66,12 @@ export default async function CollectionPreviewPage({
       : Promise.resolve({ data: [] as { url: string }[] }),
     // Published fundraisers show their real progress; a draft shows the goal at zero.
     isFundraiser && collection.status !== "draft" ? getPublicCollectionProgress(collection.id) : Promise.resolve(null),
+    // The same opened-period dates the public page names (one SQL definition),
+    // so an edited plan never changes an opened period's due date here either.
+    // A draft has no opened periods: the plan decides, as on the public page.
+    isRecurring
+      ? requireCallerContext().then((caller) => getRecurringOpenedPeriodDates(caller, collection.id))
+      : Promise.resolve({ nextOpenDueOn: null, lastOpenedOn: null }),
   ]);
 
   const kobo = (value: number | null): string | null => (value === null ? null : String(value));
@@ -117,6 +125,11 @@ export default async function CollectionPreviewPage({
           recurrence_frequency: recurrence?.frequency ?? null,
           recurrence_interval: recurrence?.interval_count ?? null,
           recurrence_due_after_days: recurrence?.due_after_days ?? null,
+          recurrence_starts_on: recurrence?.starts_on ?? null,
+          recurrence_ends_on: recurrence?.ends_on ?? null,
+          recurrence_period_count: recurrence?.period_count ?? null,
+          recurrence_next_open_due_on: opened.nextOpenDueOn,
+          recurrence_last_opened_on: opened.lastOpenedOn,
         }}
         tiers={(tiers ?? []).map((tier) => ({
           id: tier.id,

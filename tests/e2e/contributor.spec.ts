@@ -414,7 +414,13 @@ test("a group collection only knows the members of that group, and never another
   await anonymous.close();
 });
 
-test("a recurring charge shows the period it is asking about", async ({ page, browser }) => {
+/** The first day of a month relative to this one, as Lagos sees the date, e.g. "2026-11-01". */
+function lagosMonthStart(offset: number): string {
+  const lagos = new Date(Date.now() + 60 * 60 * 1000);
+  return new Date(Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
+}
+
+test("a recurring charge lets the member choose which period they are paying", async ({ page, browser }) => {
   await signInAsNewUser(page, "e2e-contrib");
   const communitySlug = await createCommunity(page, `E2E Recurring M7 ${Date.now()}`);
 
@@ -426,8 +432,8 @@ test("a recurring charge shows the period it is asking about", async ({ page, br
 
   await openWizard(page);
 
-  // §20: a recurring plan asks its amount and its frequency on separate
-  // steps, and is never asked when it closes — a plan that repeats does not.
+  // §20: a recurring plan asks its amount and its frequency, and is never asked
+  // when it closes — a plan that repeats does not. It started last month.
   await walkWizard(page, {
     flowKey: "recurring",
     intent: /^Recurring/,
@@ -439,11 +445,11 @@ test("a recurring charge shows the period it is asking about", async ({ page, br
         await p.getByLabel("Amount per period").fill("20000");
       },
       schedule: async (p) => {
-        await p.getByLabel("How often").selectOption("monthly");
-        await p.getByLabel("First period starts").fill("2026-10-01");
+        await p.getByLabel("How often do members pay?").selectOption("m1");
+        await p.getByLabel("First period starts").fill(lagosMonthStart(-1));
       },
       review: async (p) => {
-        await expect(p.getByText("Every month")).toBeVisible();
+        await expect(p.getByText(/every month/i).first()).toBeVisible();
         await expect(p.getByText(/does not close/i)).toBeVisible();
       },
     },
@@ -453,14 +459,6 @@ test("a recurring charge shows the period it is asking about", async ({ page, br
   await page.waitForLoadState("networkidle");
   await publish(page);
 
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Open the next period" }).click();
-  await expect(page.getByText("Opened 2026-10.")).toBeVisible();
-
-  await openRoll(page);
-  await page.getByRole("button", { name: /Add 1 obligation for 2026-10/ }).click();
-  await expect(page.getByText("1 expected")).toBeVisible();
-
   const anonymous = await browser.newContext();
   const contributor = await anonymous.newPage();
   await contributor.goto(`/${communitySlug}/service-charge-m7`);
@@ -468,11 +466,13 @@ test("a recurring charge shows the period it is asking about", async ({ page, br
 
   await identifyWithMembershipId(contributor, residentId);
 
-  // The period is named, because October's charge and November's are different
-  // debts and a contributor must know which one they are settling.
-  await expect(contributor.getByText(/01 Oct 2026 – 31 Oct 2026/)).toBeVisible();
-  await expect(contributor.getByText("₦20,000").first()).toBeVisible();
-  await expect(contributor.getByText("Awaiting contribution")).toBeVisible();
+  // Last month's charge and this month's are different debts: the member sees
+  // both, each with its own amount and due date, and picks the one they settle.
+  const picker = contributor.getByRole("group", { name: "Which period are you paying for?" });
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole("radio")).toHaveCount(2);
+  await expect(picker.getByText("₦20,000").first()).toBeVisible();
+  await expect(contributor.getByText("Each payment settles one period. Paying one does not settle the others.")).toBeVisible();
 
   await anonymous.close();
 });

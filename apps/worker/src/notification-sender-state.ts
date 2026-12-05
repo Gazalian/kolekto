@@ -196,3 +196,23 @@ export async function loadSendContext(sql: Db, deliveryId: string): Promise<Send
     sendTimeRecheck: row.send_time_recheck === true,
   };
 }
+
+/**
+ * 20261202100000: what the member of a recurring-collection reminder still
+ * owes, read NOW (at send time) by app.reminder_delivery_outstanding, so the
+ * email never names a period paid since the organiser pressed Send. Null for
+ * a one-time collection, or where the function is missing / not granted
+ * (feature-detected first: a failed call would abort the caller's work).
+ */
+export async function loadRecurringOutstanding(sql: Db, deliveryId: string): Promise<Record<string, unknown> | null> {
+  const [probe] = await sql<{ ok: boolean | null }[]>`
+    select coalesce(has_function_privilege(
+      to_regprocedure('app.reminder_delivery_outstanding(uuid)'), 'execute'), false) as ok
+  `;
+  if (probe?.ok !== true) return null;
+  const [row] = await sql<{ outstanding: Record<string, unknown> | null }[]>`
+    select app.reminder_delivery_outstanding(${deliveryId}::uuid) as outstanding
+  `;
+  const value = row?.outstanding ?? null;
+  return value && typeof value === "object" && value["recurring"] === true ? value : null;
+}

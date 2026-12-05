@@ -48,8 +48,9 @@ describe("every flow is complete", () => {
   it.each(FLOWS.map((flow) => [flow.key, flow] as const))("%s asks the required questions", (_key, flow) => {
     // §5 makes the fee decision required at collection level, on every type.
     expect(has(flow, "fees")).toBe(true);
-    // §9 puts reference configuration in creation, not only in Settings.
-    expect(has(flow, "reference")).toBe(true);
+    // §9 puts reference configuration in creation, not only in Settings —
+    // except on a recurring plan, which issues none at creation (20261202100000).
+    expect(has(flow, "reference")).toBe(flow.key !== "recurring");
     // §26 preserves invitation-group selection.
     expect(has(flow, "audience")).toBe(true);
     // §23 requires a review, and it is always last.
@@ -360,9 +361,9 @@ describe("the 2026-11 redesign: fewer screens, identity first", () => {
     }
   });
 
-  it("gives every flow five or six steps", () => {
+  it("gives every flow four to six steps", () => {
     const lengths = Object.fromEntries(FLOWS.map((flow) => [flow.key, flow.steps.length]));
-    expect(lengths).toEqual({ fixed: 5, open: 5, tiered: 6, items: 6, ticketing: 6, fundraiser: 5, recurring: 5 });
+    expect(lengths).toEqual({ fixed: 5, open: 5, tiered: 6, items: 6, ticketing: 6, fundraiser: 5, recurring: 4 });
   });
 
   it("asks for the image on the first step, beside the name, in every flow", () => {
@@ -398,9 +399,21 @@ describe("the 2026-11 redesign: fewer screens, identity first", () => {
   });
 
   it("keeps the optional questions and references on one screen", () => {
-    for (const flow of FLOWS) {
+    for (const flow of FLOWS.filter((f) => f.key !== "recurring")) {
       const extras = flow.steps.find((step) => step.kind === "extras")!;
       expect(extras.sections, flow.key).toEqual(["questions", "reference"]);
+    }
+  });
+
+  it("asks a recurring plan no extra questions and issues no references at creation", () => {
+    const recurring = flowFor("recurring");
+    expect(kindsOf(recurring)).not.toContain("extras");
+    expect(sectionsOf(recurring)).not.toContain("questions");
+    expect(sectionsOf(recurring)).not.toContain("reference");
+    // The other flows keep both.
+    for (const flow of FLOWS.filter((f) => f.key !== "recurring")) {
+      expect(sectionsOf(flow), flow.key).toContain("questions");
+      expect(sectionsOf(flow), flow.key).toContain("reference");
     }
   });
 

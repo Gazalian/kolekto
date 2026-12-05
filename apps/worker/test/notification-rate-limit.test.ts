@@ -218,3 +218,21 @@ describe("purgeStaleSendAttempts", () => {
     assert.equal(await purgeStaleSendAttempts(sql), 0);
   });
 });
+
+describe("combinedSendCaps (20261204100200: both classes share one SES account)", () => {
+  it("adds the daily and per-second caps of every class", async () => {
+    const { combinedSendCaps } = await import("../src/notification-rate-limit.ts");
+    assert.deepEqual(
+      combinedSendCaps([
+        { l4Daily: 180, l5PerSecond: 1 },
+        { l4Daily: 500, l5PerSecond: 1 },
+      ]),
+      { l4Daily: 680, l5PerSecond: 2 },
+    );
+  });
+
+  it("a closed class adds nothing", async () => {
+    const { combinedSendCaps } = await import("../src/notification-rate-limit.ts");
+    assert.deepEqual(combinedSendCaps([{ l4Daily: 180, l5PerSecond: 1 }, { l4Daily: 0, l5PerSecond: 0 }]), { l4Daily: 180, l5PerSecond: 1 });
+  });
+});

@@ -422,6 +422,8 @@ export default async function CollectionDetailPage({
         canViewContact: hasPermission(access, "member.view_contact"),
         canViewBalances: hasPermission(access, "balance.view"),
         canRequestWithdrawal: hasPermission(access, "withdrawal.request"),
+        canRemind: hasPermission(access, "reminder.send"),
+        canChangeAmount: hasPermission(access, "collection.change_amount"),
       }}
     />
   );
