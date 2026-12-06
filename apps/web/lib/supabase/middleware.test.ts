@@ -4,6 +4,7 @@ import {
   isAuthPath,
   isOnboardingPath,
   isPublicCollectionPath,
+  isPublicCommunityPath,
   isPublicPaymentPath,
   isPublicPath,
   redirectWithRefreshedCookies,
@@ -83,6 +84,27 @@ describe("isOnboardingPath", () => {
     expect(isOnboardingPath("/login")).toBe(false);
     expect(isOnboardingPath("/communities")).toBe(false);
     expect(isOnboardingPath("/c/slug")).toBe(false);
+  });
+});
+
+describe("isPublicCommunityPath", () => {
+  it("treats /{community-slug} as the public community page", () => {
+    expect(isPublicCommunityPath("/manual-test-union")).toBe(true);
+    expect(isPublicCommunityPath("/lagos-alumni/")).toBe(true);
+    expect(isPublicPath("/lagos-alumni")).toBe(true);
+  });
+
+  it("never opens the app's own one-segment routes", () => {
+    for (const p of ["/c", "/communities", "/account", "/notifications", "/welcome", "/setup", "/invite", "/accept-invite", "/auth", "/api", "/logout"]) {
+      expect(isPublicCommunityPath(p), p).toBe(false);
+    }
+    expect(isPublicPath("/communities")).toBe(false);
+    expect(isPublicPath("/account")).toBe(false);
+  });
+
+  it("is one segment only", () => {
+    expect(isPublicCommunityPath("/")).toBe(false);
+    expect(isPublicCommunityPath("/a/b")).toBe(false);
   });
 });
 
