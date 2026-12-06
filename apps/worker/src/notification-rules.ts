@@ -110,6 +110,12 @@ export const REPEATABLE_ACTIONS: readonly string[] = [
   "collection.remind",
   "collection.remind_unpaid",
   "collection.announce_update",
+  // 20261209100000: one official term has many access changes over its life;
+  // each audited change is its own notice (a replay of the same audit row
+  // still dedupes on the audit id).
+  "officer.access_changed",
+  "officer.grant_permission",
+  "officer.revoke_permission",
 ];
 
 export function eventKey(action: string, objectId: string, auditLogId?: string): string {

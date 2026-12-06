@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { eventChannelRequirement, eventPolicy } from "../src/communication-policy.ts";
 import { hasTemplate, renderTemplate, type EventContext } from "../src/notification-email-templates.ts";
 import { OFFICIAL_PERMISSION_LABELS, labelPermissions } from "../src/official-permission-labels.ts";
-import { buildPayload, isWatchedAction, parseAccessChange, recipientPlan, type AuditMessage } from "../src/notification-rules.ts";
+import { buildPayload, eventKey, isWatchedAction, parseAccessChange, recipientPlan, type AuditMessage } from "../src/notification-rules.ts";
 
 // 20261209100000: an official is told when their own access changes.
 
@@ -45,6 +45,17 @@ describe("access changes: watched, essential, told to the official", () => {
       assert.equal(hasTemplate(action), true);
     });
   }
+});
+
+describe("event keys for access changes", () => {
+  it("every audited change to the same official is its own event; a replay of one change is not", () => {
+    for (const action of ["officer.access_changed", "officer.grant_permission", "officer.revoke_permission"]) {
+      const first = eventKey(action, "term-1", "audit-1");
+      const second = eventKey(action, "term-1", "audit-2");
+      assert.notEqual(first, second, `${action}: a later change to the same term must not be swallowed`);
+      assert.equal(eventKey(action, "term-1", "audit-1"), first, `${action}: a replay keeps its key`);
+    }
+  });
 });
 
 describe("parseAccessChange", () => {
