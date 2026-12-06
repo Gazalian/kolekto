@@ -7,8 +7,10 @@
  *
  * Since 20261207100100 a community has exactly ONE second approver. The owner
  * makes the first designation once a notification contact exists; after that
- * the approver changes only through a replacement request that a different
- * owner or admin approves.
+ * the approver changes only through a replacement request that a different owner, admin or official who manages access
+ * approves. Since 20261208100100 eligibility is the withdrawal.second_approve
+ * permission (owners and legacy admins hold it by role; an official holds it
+ * only if an owner gave it), never an office title.
  */
 
 import type {
@@ -18,7 +20,7 @@ import type {
   WithdrawalApproverDesignation,
 } from "@kolekto/db";
 
-type Role = "owner" | "admin" | "treasurer" | "collector" | "viewer";
+type Role = "owner" | "admin" | "treasurer" | "collector" | "viewer" | "official";
 
 const ROLE_NAMES: Record<Role, string> = {
   owner: "Owner",
@@ -26,6 +28,7 @@ const ROLE_NAMES: Record<Role, string> = {
   treasurer: "Treasurer",
   collector: "Collector",
   viewer: "Viewer",
+  official: "Official",
 };
 
 /** The office a person holds: their officer title, else the role name — the same rule as app.officer_office_label. */
@@ -111,7 +114,7 @@ export function approverPanelState(input: {
         statusLabel: active.eligible ? "Active" : "Not eligible",
         statusHelp: active.eligible
           ? null
-          : "This person no longer holds an active admin or owner role (or their account is suspended), so they cannot approve withdrawals. Request a replacement.",
+          : "This person no longer has the second-approval permission (or their account is suspended), so they cannot approve withdrawals. Nobody has been chosen in their place: request a replacement.",
         designatedAt: active.startedAt,
         designatedByName: active.designatedByName,
       }
@@ -141,7 +144,7 @@ export function approverPanelState(input: {
     if (current.userId === viewerUserId) {
       requestBlockedReason = "You are the second approver, so another owner must request your replacement.";
     } else if (choices.length === 0) {
-      requestBlockedReason = "There is nobody else eligible to propose. Invite another admin first.";
+      requestBlockedReason = "There is nobody else eligible to propose. Give another official the second-approval permission first.";
     }
   }
 
@@ -177,9 +180,9 @@ export const REQUEST_STATUS_LABEL: Record<ApproverChangeRequest["status"], strin
 export function approverErrorMessage(code: string): string {
   switch (code) {
     case "FORBIDDEN":
-      return "You do not have permission to do that. Only community owners manage the second approver, and owners or admins decide replacement requests.";
+      return "You do not have permission to do that. Only community owners manage the second approver; owners, admins and officials who manage access decide replacement requests.";
     case "WITHDRAWAL_APPROVER_NOT_ELIGIBLE":
-      return "That person cannot be the second approver. Only a current admin or owner of this community, with an active account, can approve withdrawals.";
+      return "That person cannot be the second approver. Only a current admin or owner of this community, or an official given the second-approval permission, with an active account, can approve withdrawals.";
     case "WITHDRAWAL_APPROVER_SELF":
       return "You cannot choose yourself: nobody approves their own withdrawal or their own appointment.";
     case "WITHDRAWAL_APPROVER_SELF_REPLACE":
@@ -199,9 +202,9 @@ export function approverErrorMessage(code: string): string {
     case "REASON_REQUIRED":
       return "Give the reason for the change (10 to 500 characters).";
     case "SECOND_APPROVER_REQUIRED":
-      return "You made this request, so a different owner or admin must approve it.";
+      return "You made this request, so a different owner or admin (or an official who manages access) must approve it.";
     case "INDEPENDENT_APPROVER_REQUIRED":
-      return "You are the person proposed, so a different owner or admin must approve this request.";
+      return "You are the person proposed, so a different owner or admin (or an official who manages access) must approve this request.";
     case "APPROVER_CHANGED_SINCE":
       return "The second approver changed after this request was made. Reject it and make a new request.";
     case "REQUESTER_NO_LONGER_OWNER":

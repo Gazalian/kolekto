@@ -196,6 +196,7 @@ export const STATUS_MAPS = {
     treasurer: v("Treasurer", "neutral", ShieldCheck),
     collector: v("Collector", "neutral", Users),
     viewer: v("Viewer", "neutral", Users),
+    official: v("Official", "neutral", ShieldCheck),
   },
 } as const satisfies Record<string, Record<string, StatusView>>;
 

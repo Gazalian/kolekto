@@ -20,10 +20,11 @@ const ROLE_LABEL: Record<string, string> = {
   treasurer: "Treasurer",
   collector: "Collector",
   viewer: "Viewer",
+  official: "Official",
 };
 
-/** Roles that run a community (owner, admin, treasurer) versus roles that help or watch. */
-const MANAGING_ROLES = new Set(["owner", "admin", "treasurer"]);
+/** Roles that run a community (owner, admin, treasurer, and appointed officials) versus roles that help or watch. */
+const MANAGING_ROLES = new Set(["owner", "admin", "treasurer", "official"]);
 
 export function roleLabel(role: string): string {
   return ROLE_LABEL[role] ?? role;

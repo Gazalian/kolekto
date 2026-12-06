@@ -7,15 +7,18 @@ import { useState, useTransition } from "react";
 import { setCommunityPublicPageAction } from "./actions.ts";
 
 /**
- * Owner-only switch for the public community page at /[slug] (D-J). The page
+ * The public community page at /[slug] (D-J). The page
  * shows the community's picture, name, type, location, description,
  * verification status, contact email, phone and WhatsApp, and only the
  * collections set to "Listed publicly".
  *
  * 20261207100000: the contact details always show on a published page, so
- * there is no switch for them; publishing needs all three. Whether the caller
- * is the owner decides only that this is rendered; the database refuses
- * anyone else, and refuses to publish without the contacts.
+ * there is no switch for them; publishing needs all three.
+ *
+ * 20261208100100: every officer sees where the page lives and whether it is
+ * published (with a "View public page" link); only a holder of
+ * community.manage_public_page gets the switch. The database refuses anyone
+ * else, and refuses to publish without the contacts.
  */
 export function PublicPageControl({
   slug,
@@ -23,6 +26,7 @@ export function PublicPageControl({
   published,
   missingContacts,
   verified,
+  canManage,
 }: {
   slug: string;
   communityId: string;
@@ -30,6 +34,8 @@ export function PublicPageControl({
   /** Saved contact details still missing ("email", "phone", "WhatsApp number"). */
   missingContacts: string[];
   verified: boolean;
+  /** The caller holds community.manage_public_page (display only). */
+  canManage: boolean;
 }) {
   const [isPublished, setPublished] = useState(published);
   const [error, setError] = useState<string | null>(null);
@@ -72,12 +78,24 @@ export function PublicPageControl({
           <Link
             href={`/${slug}`}
             target="_blank"
+            rel="noopener"
             className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] hover:underline"
           >
-            View page <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            View public page <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only">(opens in a new tab)</span>
           </Link>
         )}
       </div>
+
+      <p className="text-sm">
+        <span className="font-semibold text-[var(--color-text)]">Status: </span>
+        <span className={isPublished ? "text-[var(--color-success)]" : "text-[var(--color-text-muted)]"}>
+          {isPublished ? "Published — anyone with the link can see it." : "Not published — visitors who open this address see “page not found”."}
+        </span>
+      </p>
+      {!isPublished && !canManage && (
+        <p className="text-xs text-[var(--color-text-muted)]">Ask an owner (or an official allowed to manage the public page) to publish it.</p>
+      )}
 
       {!verified && (
         <p className="text-xs text-[var(--color-text-muted)]">
@@ -86,7 +104,7 @@ export function PublicPageControl({
         </p>
       )}
 
-      {missing && (
+      {canManage && missing && (
         <Banner tone={isPublished ? "warning" : "info"}>
           {isPublished
             ? `This page was published before contact details were required. Add the community's ${listOf(missingContacts)} in the profile above so visitors can reach you.`
@@ -97,6 +115,7 @@ export function PublicPageControl({
       {error && <Banner tone="danger">{error}</Banner>}
       {saved && !error && <p className="text-xs text-[var(--color-success)]">Saved.</p>}
 
+      {canManage && (
       <div>
         <Button
           type="button"
@@ -108,6 +127,7 @@ export function PublicPageControl({
           {isPublished ? "Unpublish page" : "Publish page"}
         </Button>
       </div>
+      )}
     </section>
   );
 }
