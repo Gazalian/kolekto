@@ -148,3 +148,28 @@ describe("second-approver changes (20261207100100)", () => {
     expect(getNotificationDescription("withdrawal_approver.change_approved", { new_name: 4 })).toBe("The withdrawal second approver has changed");
   });
 });
+
+describe("an official's own access changed (20261209100000)", () => {
+  const p = { community_slug: "unity-club", community_name: "Unity Club", actor_name: "Ola Owner", granted: "balance.view,member.edit", removed: "audit.view", removed_all: false };
+
+  it("labels all three events and opens the community", () => {
+    for (const e of ["officer.access_changed", "officer.grant_permission", "officer.revoke_permission"]) {
+      expect(getNotificationLabel(e)).toBe("Your access changed");
+      expect(getNotificationDeepLink(e, p)).toBe("/c/unity-club");
+    }
+  });
+
+  it("says who changed it and how much, by count", () => {
+    expect(getNotificationDescription("officer.access_changed", p)).toBe("Ola Owner changed your access in Unity Club: 2 permissions added, 1 removed");
+    expect(getNotificationDescription("officer.revoke_permission", { ...p, granted: null, removed: "audit.view" })).toBe(
+      "Ola Owner changed your access in Unity Club: 1 permission removed",
+    );
+    expect(getNotificationDescription("officer.access_changed", { community_name: "Unity Club", title: "Treasurer" })).toBe("Your access in Unity Club changed");
+  });
+
+  it("removing every permission says so and links nowhere", () => {
+    const all = { ...p, granted: null, removed: "balance.view", removed_all: true };
+    expect(getNotificationDescription("officer.access_changed", all)).toBe("All of your permissions in Unity Club have been removed");
+    expect(getNotificationDeepLink("officer.access_changed", all)).toBeNull();
+  });
+});

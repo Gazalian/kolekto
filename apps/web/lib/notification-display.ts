@@ -27,6 +27,10 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
   // 20261207100100: told to the community's notification contact.
   "withdrawal_approver.designated": "Second approver designated",
   "withdrawal_approver.change_approved": "Second approver changed",
+  // 20261209100000: told to the official whose own access changed.
+  "officer.access_changed": "Your access changed",
+  "officer.grant_permission": "Your access changed",
+  "officer.revoke_permission": "Your access changed",
 };
 
 export function getNotificationLabel(eventType: string): string {
@@ -63,6 +67,12 @@ export function getNotificationDeepLink(eventType: string, payload: Record<strin
     case "withdrawal_approver.designated":
     case "withdrawal_approver.change_approved":
       return `/c/${slug}/settings`;
+    // The official's own access: open the community they can now (still) act
+    // in. With every permission removed there is nothing there for them.
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission":
+      return payload.removed_all === true ? null : `/c/${slug}`;
     default:
       return null;
   }
@@ -104,9 +114,29 @@ export function getNotificationDescription(eventType: string, payload: Record<st
         ? `${person} replaces ${previous} as withdrawal second approver`
         : `${person} is now the withdrawal second approver`;
     }
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission":
+      return describeAccessChange(payload);
     default:
       return "New notification";
   }
+}
+
+/** "Ola Owner changed your access in Unity Club: 2 permissions added, 1 removed". Counts only; the email names them. */
+function describeAccessChange(payload: Record<string, unknown>): string {
+  const community = typeof payload.community_name === "string" && payload.community_name.trim() !== "" ? payload.community_name : "a community";
+  if (payload.removed_all === true) return `All of your permissions in ${community} have been removed`;
+  const count = (v: unknown) => (typeof v === "string" && v !== "" ? v.split(",").length : 0);
+  const added = count(payload.granted);
+  const removed = count(payload.removed);
+  const parts = [
+    ...(added > 0 ? [`${added} permission${added === 1 ? "" : "s"} added`] : []),
+    ...(removed > 0 ? [`${removed}${added > 0 ? "" : ` permission${removed === 1 ? "" : "s"}`} removed`] : []),
+  ];
+  const who = typeof payload.actor_name === "string" && payload.actor_name.trim() !== "" ? payload.actor_name : null;
+  const lead = who ? `${who} changed your access in ${community}` : `Your access in ${community} changed`;
+  return parts.length > 0 ? `${lead}: ${parts.join(", ")}` : lead;
 }
 
 /** "Name — Office" from two payload values; null without a name. */

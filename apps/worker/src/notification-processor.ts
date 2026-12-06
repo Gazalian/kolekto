@@ -55,6 +55,7 @@ import {
   parseAnnouncementBody,
   parseAnnounceGroupIds,
   parseAnnounceTarget,
+  parseAccessChange,
   parseApproverChange,
   parseAuditMessage,
   parseChangedFields,
@@ -204,10 +205,18 @@ export async function processNotificationMessage(
     }
 
     // Second-approver change (20261207100100): the notification contact's
-    // confirmed account email, as an essential notice. Same rules as the
+    // confirmed account email, as an essential notice. An official's own
+    // access change (20261209100000): that official's. Same rules as the
     // publisher notice: feature-detected, one row per address, never throws.
-    if (eventPolicy(msg.action)?.emailFanout === "governance_contact" && facts.recipientHints.contactUserId) {
-      await notifyAccountHolder(tx, msg, event.id, facts.recipientHints.contactUserId);
+    const fanout = eventPolicy(msg.action)?.emailFanout;
+    const accountHolder =
+      fanout === "governance_contact"
+        ? (facts.recipientHints.contactUserId ?? null)
+        : fanout === "access_subject"
+          ? (facts.recipientHints.termUserId ?? null)
+          : null;
+    if (accountHolder) {
+      await notifyAccountHolder(tx, msg, event.id, accountHolder);
     }
 
     return { outcome: "processed", deliveries: recipients.length, email };
@@ -920,6 +929,30 @@ async function readFacts(
       return {
         payload: { communitySlug: cm?.slug ?? null, communityName: cm?.name ?? null, approverChange: change },
         recipientHints: { contactUserId: officer?.ok === true ? change.notifyUserId : null },
+      };
+    }
+
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission": {
+      const change = parseAccessChange(msg.action, msg.after_state, msg.before_state);
+      const [cm] = await sql<{ slug: string; name: string }[]>`
+        select slug, name from public.communities where id = ${msg.community_id}::uuid
+      `;
+      // The official named in the audit row must hold (or have held) an office
+      // in THIS community: a notice about a community's access never goes to
+      // an account outside it, whatever the queue says.
+      const [officer] = change.subjectUserId
+        ? await sql<{ ok: boolean }[]>`
+            select exists (
+              select 1 from public.officer_terms ot
+              where ot.community_id = ${msg.community_id}::uuid and ot.user_id = ${change.subjectUserId}::uuid
+            ) as ok
+          `
+        : [];
+      return {
+        payload: { communitySlug: cm?.slug ?? null, communityName: cm?.name ?? null, accessChange: change },
+        recipientHints: { termUserId: officer?.ok === true ? change.subjectUserId : null },
       };
     }
 

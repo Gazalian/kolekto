@@ -801,6 +801,54 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     });
   });
 
+  it("EV-4: officer.access_changed — the owner changes an official's access → real worker → one in-app notice and one email to that official, naming what changed; a retried save and a replayed message create nothing new", async () => {
+    const c = await newCommunity();
+    const official = await addConfirmedUser("Runtime Official");
+    const termId = scope.uuid();
+    await admin`insert into public.officer_terms (id, community_id, user_id, role, title, actor_name_snapshot, start_reason)
+      values (${termId}, ${c.communityId}, ${official.userId}, 'official', 'Secretary', 'Runtime Official', 'invited')`;
+    await asUser(c.ownerId, (tx) => tx`select app.set_official_access(${termId}::uuid, 'Financial Secretary', array['balance.view', 'member.edit']::text[])`);
+    const queued = await waitForOwnQueueMessage(admin, harness.testOwner, c.communityId);
+    assert.equal(queued.message["action"], "officer.access_changed");
+    // The same save again changes nothing, so nothing more is queued or sent.
+    await asUser(c.ownerId, (tx) => tx`select app.set_official_access(${termId}::uuid, 'Financial Secretary', array['member.edit', 'balance.view']::text[])`);
+
+    await withWorker("ev4-officer-access-changed", normalWorker(), async (worker) => {
+      await whileSendingEnabled(async () => {
+        const sent = await until("the access notice to be sent", async () => {
+          const row = (await deliveries(c.communityId)).find((d) => d.channel === "email");
+          return row?.status === "sent" ? row : null;
+        });
+        assert.equal(sent.recipient_address, official.email);
+        assert.equal(sent.recipient_address_assurance, "verified_account");
+        assert.equal(sent.attempt_count, 1);
+        const evs = await events(c.communityId);
+        assert.equal(evs.length, 1, "one event for the change; the no-op retry queued nothing");
+        assert.equal(evs[0]!.event_type, "officer.access_changed");
+        const inApp = await admin<{ recipient_user_id: string }[]>`
+          select recipient_user_id::text as recipient_user_id from public.notification_deliveries
+          where community_id = ${c.communityId}::uuid and channel = 'in_app'`;
+        assert.deepEqual(inApp.map((r) => r.recipient_user_id), [official.userId], "one in-app notice, to the official only");
+        const mail = await assertDeliveredOnce(sent, official.email, evs[0]!.payload, "officer.access_changed", [
+          COMMUNITY_NAME,
+          "View balances and withdrawals",
+          "Edit member records",
+          "Runtime Owner",
+        ], WORKER_APP_BASE_URL);
+        evidence.reading("EV-4 sent", { deliveryId: sent.id, messageId: sent.provider_message_id, mailpitId: mail.ID });
+        await until("the queue to empty", queueEmpty);
+
+        const replayed = await seedOwnQueueMessage(admin, harness.testOwner, queued.message);
+        await until("the replay to be acknowledged", async () => worker.linesFor("notification_event_processed").some((l) => l["msg_id"] === replayed));
+        await waitForTicks(2);
+        assert.equal((await events(c.communityId)).length, 1, "replay: no second event");
+        assert.equal((await deliveries(c.communityId)).filter((d) => d.channel === "email").length, 1, "replay: no second email");
+        assert.equal((await deliveries(c.communityId)).filter((d) => d.channel === "in_app").length, 1, "replay: no second in-app notice");
+        selectExactlyOne(await mailpitSearchTo(official.email), { to: official.email, subject: mail.Subject, messageId: expectedMessageId(sent.id), runTag: scope.runTag });
+      });
+    });
+  });
+
   // ── Skips are acknowledged and visible ──────────────────────────────────────
 
   it("RT-4: messages the processor refuses are acknowledged, create nothing, and leave a log line with a stable reason", async () => {

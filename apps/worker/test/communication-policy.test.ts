@@ -201,6 +201,9 @@ describe("event classification", () => {
     "payment.failed": { category: "essential", fanout: "payer" },
     "withdrawal_approver.designated": { category: "essential", fanout: "governance_contact" },
     "withdrawal_approver.change_approved": { category: "essential", fanout: "governance_contact" },
+    "officer.access_changed": { category: "essential", fanout: "access_subject" },
+    "officer.grant_permission": { category: "essential", fanout: "access_subject" },
+    "officer.revoke_permission": { category: "essential", fanout: "access_subject" },
   };
 
   for (const [action, want] of Object.entries(EXPECTED)) {

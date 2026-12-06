@@ -22,6 +22,7 @@
  * recipient has not paid — payment status is not known.
  */
 
+import { labelPermissions } from "./official-permission-labels.ts";
 import type { EmailMessage } from "@kolekto/adapters";
 import { formatNaira, kobo, lagosCalendarDate } from "@kolekto/domain";
 
@@ -76,6 +77,9 @@ const TEMPLATE_EVENT_TYPES = [
   "payment.failed",
   "withdrawal_approver.designated",
   "withdrawal_approver.change_approved",
+  "officer.access_changed",
+  "officer.grant_permission",
+  "officer.revoke_permission",
 ] as const;
 
 /** Collection announcements: these must link to the collection, so they never fall back to the placeholder. */
@@ -143,6 +147,10 @@ function renderTemplateBody(ctx: EventContext): RenderedEmail | null {
     case "withdrawal_approver.designated":
     case "withdrawal_approver.change_approved":
       return renderApproverChange(ctx);
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission":
+      return renderAccessChange(ctx);
   }
 }
 
@@ -357,6 +365,98 @@ function renderApproverChange(ctx: EventContext): RenderedEmail {
       `<p style="margin:0 0 16px;">You are receiving this because you are this community's notification contact for second-approver changes. If you did not expect this change, raise it with your community's owners.</p>` +
       (link
         ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">See the details</a></p>`
+        : ""),
+  );
+
+  return { subject, text, html };
+}
+
+// ── An official's own access changed (20261209100000) ────────────────────────
+
+/** The community's officer area: {origin}/c/{slug}. Null if any part is unusable. */
+export function communityHomeUrl(appBaseUrl: string | undefined, communitySlug: string): string | null {
+  const settings = communitySettingsUrl(appBaseUrl, communitySlug);
+  return settings ? settings.replace(/\/settings$/, "") : null;
+}
+
+function keysOf(payload: Record<string, unknown>, key: string): string[] {
+  return str(payload, key)
+    .split(",")
+    .map((k) => k.trim())
+    .filter((k) => k !== "");
+}
+
+/**
+ * To the official whose access changed. What they can now do and what they
+ * can no longer do, by plain-language name; who changed it and when. Nothing
+ * about anyone else's access, and no delegation scope or approver detail.
+ */
+function renderAccessChange(ctx: EventContext): RenderedEmail {
+  const p = ctx.payload;
+  const communityName = str(p, "community_name") || "your community";
+  const granted = labelPermissions(keysOf(p, "granted"));
+  const removed = labelPermissions(keysOf(p, "removed"));
+  const removedAll = p["removed_all"] === true;
+  const title = str(p, "title");
+  const previousTitle = str(p, "previous_title");
+  const by = str(p, "actor_name");
+  const when = lagosMoment(str(p, "changed_at"));
+  const link = removedAll ? null : communityHomeUrl(ctx.appBaseUrl, str(p, "community_slug"));
+
+  const subject = removedAll
+    ? `Your access to ${communityName} has been removed`
+    : `Your access to ${communityName} has changed`;
+  const lead = removedAll
+    ? `All of your permissions in ${communityName} on Kolekto have been removed. You can no longer perform any actions for the community.`
+    : `Your access permissions for ${communityName} on Kolekto have been updated. This changes the actions you can perform for the community.`;
+
+  const more = (n: number) => (n > 0 ? [`${n} other permission${n === 1 ? "" : "s"} from your previous role`] : []);
+  const addedLines = [...granted.labels, ...more(granted.unnamed)];
+  const removedLines = removedAll ? [] : [...removed.labels, ...more(removed.unnamed)];
+
+  const facts: [string, string][] = [
+    ...(previousTitle && title ? [["Office or title", `${previousTitle} → ${title}`] as [string, string]] : []),
+    ...(by ? [["Changed by", by] as [string, string]] : []),
+    ...(when ? [["When", when] as [string, string]] : []),
+  ];
+
+  const text = [
+    lead,
+    "",
+    ...(addedLines.length > 0 ? ["You can now:", ...addedLines.map((l) => `  • ${l}`), ""] : []),
+    ...(removedLines.length > 0 ? ["You can no longer:", ...removedLines.map((l) => `  • ${l}`), ""] : []),
+    ...facts.map(([k, v]) => `${k}: ${v}`),
+    ...(facts.length > 0 ? [""] : []),
+    "The change took effect immediately. If you did not expect it, contact your community's owners.",
+    ...(link ? ["", `Open ${communityName}: ${link}`] : []),
+    "",
+    "— Kolekto",
+    "",
+    "This is an automated message. Please do not reply.",
+  ].join("\n");
+
+  const list = (heading: string, items: string[]) =>
+    items.length === 0
+      ? ""
+      : `<p style="margin:0 0 8px;font-weight:600;">${escapeHtml(heading)}</p><ul style="margin:0 0 16px;padding-left:20px;">${items
+          .map((i) => `<li style="margin:0 0 4px;">${escapeHtml(i)}</li>`)
+          .join("")}</ul>`;
+  const rows = facts
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:4px 12px 4px 0;color:#5C6761;vertical-align:top;">${escapeHtml(k)}</td><td style="padding:4px 0;font-weight:600;">${escapeHtml(v)}</td></tr>`,
+    )
+    .join("");
+  const eLink = link ? escapeHtml(link) : "";
+  const html = emailLayout(
+    subject,
+    `<p style="margin:0 0 16px;">${escapeHtml(lead)}</p>` +
+      list("You can now:", addedLines) +
+      list("You can no longer:", removedLines) +
+      (rows ? `<table role="presentation" style="border-collapse:collapse;margin:0 0 16px;">${rows}</table>` : "") +
+      `<p style="margin:0 0 16px;">The change took effect immediately. If you did not expect it, contact your community's owners.</p>` +
+      (link
+        ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">Open ${escapeHtml(communityName)}</a></p>`
         : ""),
   );
 

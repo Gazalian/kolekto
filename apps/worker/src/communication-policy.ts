@@ -112,10 +112,13 @@ export const CURRENT_CAPABILITIES: PolicyCapabilities = Object.freeze({
  *   governance_contact  — the officer the owner chose to be told about
  *                         second-approver changes (20261207100100), at their
  *                         confirmed account email, via app.evaluate_actor_email
+ *   access_subject      — the official whose own access changed
+ *                         (20261209100000), at their confirmed account email,
+ *                         via app.evaluate_actor_email
  *   none                — this event never produces an email row (a product
  *                         rule, e.g. R-E3: no rejection mail; R1: no joiner mail)
  */
-export type EmailFanout = "per_event_recipient" | "per_audience_member" | "payer" | "governance_contact" | "none";
+export type EmailFanout = "per_event_recipient" | "per_audience_member" | "payer" | "governance_contact" | "access_subject" | "none";
 
 /**
  * The preference topic inside community operational messages. It is also the
@@ -152,6 +155,11 @@ const EVENT_POLICIES: Readonly<Record<string, EventPolicy>> = Object.freeze({
   // owner's withdrawal (20261207100100). Told to the notification contact.
   "withdrawal_approver.designated": { category: "essential", emailFanout: "governance_contact" },
   "withdrawal_approver.change_approved": { category: "essential", emailFanout: "governance_contact" },
+  // A. Essential: what an official may do in a community changed
+  // (20261209100000). Told to that official.
+  "officer.access_changed": { category: "essential", emailFanout: "access_subject" },
+  "officer.grant_permission": { category: "essential", emailFanout: "access_subject" },
+  "officer.revoke_permission": { category: "essential", emailFanout: "access_subject" },
 
   // B. Community operational. Neutral: none of these says what anyone owes.
   "collection.publish": { category: "community_operational", emailFanout: "per_audience_member", topic: "announcement" },

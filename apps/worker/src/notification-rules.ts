@@ -67,6 +67,11 @@ export const WATCHED_ACTIONS = [
   // designation and an approved replacement → the notification contact.
   "withdrawal_approver.designated",
   "withdrawal_approver.change_approved",
+  // An official's own access changed (20261208100100 audits it; 20261209100000
+  // queues it) → that official, in-app and by email.
+  "officer.access_changed",
+  "officer.grant_permission",
+  "officer.revoke_permission",
 ] as const;
 
 export type WatchedAction = (typeof WATCHED_ACTIONS)[number];
@@ -249,6 +254,8 @@ export type RecipientPlan =
  * member.reject_join: nobody. The requester has no account, and the decision notice is
  *   an email (P4).
  * officer_invitation.accept / officer_term.end: the officer whose term it is.
+ * officer.access_changed / grant_permission / revoke_permission: the official whose
+ *   access changed (verified by the processor as an officer of this community).
  */
 export function recipientPlan(action: string): RecipientPlan {
   switch (action) {
@@ -267,6 +274,9 @@ export function recipientPlan(action: string): RecipientPlan {
       return { kind: "officers_with_permission", permission: "invite.approve" };
     case "officer_invitation.accept":
     case "officer_term.end":
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission":
       return { kind: "officer_term_holder" };
     case "withdrawal_approver.designated":
     case "withdrawal_approver.change_approved":
@@ -340,6 +350,8 @@ export interface PayloadFacts {
   readonly targetGroupIds?: readonly string[] | null;
   /** Second-approver change (20261207100100): read from the audit row by parseApproverChange. */
   readonly approverChange?: ApproverChange | null;
+  /** An official's own access changed (20261209100000): read by parseAccessChange. */
+  readonly accessChange?: AccessChange | null;
 }
 
 /**
@@ -425,8 +437,105 @@ export function buildPayload(message: AuditMessage, facts: PayloadFacts): Payloa
         changed_at: c?.changedAt ?? null,
       };
     }
+    case "officer.access_changed":
+    case "officer.grant_permission":
+    case "officer.revoke_permission": {
+      const a = facts.accessChange ?? null;
+      return {
+        ...base,
+        community_name: text(facts.communityName, 120),
+        community_slug: slug,
+        // Permission keys only (validated shape), comma-separated: the payload
+        // holds no arrays. Labels are the template's job.
+        granted: a && a.granted.length > 0 ? a.granted.join(",") : null,
+        removed: a && a.removed.length > 0 ? a.removed.join(",") : null,
+        title: text(a?.title, 60),
+        previous_title: text(a?.previousTitle, 60),
+        removed_all: a?.removedAll ?? false,
+        changed_at: SAFE_ISO.test(message.created_at) ? message.created_at : null,
+      };
+    }
     default:
       return base;
+  }
+}
+
+// ── An official's own access changed (20261209100000) ───────────────────────
+
+const PERMISSION_KEY = /^[a-z][a-z_]{0,39}\.[a-z][a-z_]{0,39}$/;
+const MAX_LISTED = 60;
+
+export interface AccessChange {
+  /** The official whose access changed. Verified against officer_terms by the processor. */
+  readonly subjectUserId: string | null;
+  readonly granted: readonly string[];
+  readonly removed: readonly string[];
+  readonly title: string | null;
+  readonly previousTitle: string | null;
+  /** Every permission the official held is gone (they keep their place on the team). */
+  readonly removedAll: boolean;
+}
+
+function keyList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<string>();
+  for (const v of raw) if (typeof v === "string" && PERMISSION_KEY.test(v)) out.add(v);
+  return [...out].sort().slice(0, MAX_LISTED);
+}
+
+function oneKey(raw: unknown): string[] {
+  return typeof raw === "string" && PERMISSION_KEY.test(raw) ? [raw] : [];
+}
+
+/**
+ * Read the facts of an access change from the audit row the database wrote
+ * (no client can write the audit log); defensive all the same. Only the
+ * official's id, permission KEYS of the right shape and the titles are used —
+ * nothing else in the row (delegation scope, approver flags) reaches a notice.
+ */
+export function parseAccessChange(
+  action: string,
+  afterState: Record<string, unknown> | null,
+  beforeState: Record<string, unknown> | null,
+): AccessChange {
+  const uuid = (raw: unknown): string | null => (typeof raw === "string" && UUID_RE.test(raw) ? raw.toLowerCase() : null);
+  const title = (raw: unknown): string | null => (typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, 60) : null);
+  switch (action) {
+    case "officer.access_changed": {
+      const granted = keyList(afterState?.["granted"]);
+      const removed = keyList(afterState?.["removed"]);
+      const now = keyList(afterState?.["permissions"]);
+      const newTitle = title(afterState?.["title"]);
+      const oldTitle = title(beforeState?.["title"]);
+      return {
+        subjectUserId: uuid(afterState?.["officer_user_id"]),
+        granted,
+        removed,
+        title: newTitle,
+        previousTitle: oldTitle !== newTitle ? oldTitle : null,
+        removedAll: removed.length > 0 && now.length === 0,
+      };
+    }
+    case "officer.grant_permission":
+      return {
+        subjectUserId: uuid(afterState?.["officer_user_id"]),
+        granted: oneKey(afterState?.["permission"]),
+        removed: [],
+        title: null,
+        previousTitle: null,
+        removedAll: false,
+      };
+    case "officer.revoke_permission":
+      return {
+        subjectUserId: uuid(beforeState?.["officer_user_id"]),
+        granted: [],
+        removed: oneKey(beforeState?.["permission"]),
+        title: null,
+        previousTitle: null,
+        removedAll: false,
+      };
+    default:
+      return { subjectUserId: null, granted: [], removed: [], title: null, previousTitle: null, removedAll: false };
   }
 }
 

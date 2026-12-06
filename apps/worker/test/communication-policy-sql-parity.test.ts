@@ -27,8 +27,8 @@ const POLICY_SQL = readFileSync(new URL("20261109100000_m13_3_communication_poli
 const MATRIX_SQL = readFileSync(new URL("20261117100500_payment_reminders.sql", MIGRATIONS), "utf8");
 const ANNOUNCE_SQL = readFileSync(new URL("20261109100100_member_collection_announcements.sql", MIGRATIONS), "utf8");
 const R3_SQL = readFileSync(new URL("20261109100200_m13_3_send_time_recheck.sql", MIGRATIONS), "utf8").replace(/\r\n/g, "\n");
-// The category map was last redefined in 20261207100200 (second-approver changes, essential).
-const CATEGORY_SQL = readFileSync(new URL("20261207100200_approver_change_notifications.sql", MIGRATIONS), "utf8").replace(/\r\n/g, "\n");
+// The category map was last redefined in 20261209100000 (an official's own access changes, essential).
+const CATEGORY_SQL = readFileSync(new URL("20261209100000_official_access_change_notifications.sql", MIGRATIONS), "utf8").replace(/\r\n/g, "\n");
 const QUOTA_MIGRATION = readFileSync(
   new URL("../../../supabase/migrations/20261024200000_notification_quota_controls.sql", import.meta.url),
   "utf8",

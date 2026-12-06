@@ -600,7 +600,14 @@ function InviteDialog({
                   You have not been allowed to hand on any permissions. You can still invite someone with no access; an owner can add access later.
                 </Banner>
               ) : (
-                <PermissionChecklist keys={assignable} checked={checked} isEnabled={() => true} onToggle={toggle(setChecked)} />
+                <>
+                  <PermissionChecklist keys={assignable} checked={checked} isEnabled={() => true} onToggle={toggle(setChecked)} />
+                  {!inviterIsOwner && (
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Only the permissions an owner allowed you to hand on are listed. Withdrawals, second approval and managing access can be given only by an owner.
+                    </p>
+                  )}
+                </>
               )}
               {inviterIsOwner && canDelegate && (
                 <fieldset className="flex flex-col gap-2 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-3">
