@@ -323,9 +323,13 @@ export interface PublicCommunity {
   location_city: string | null;
   institution: string | null;
   verification_status: string;
-  /** Only present when the owner chose to show contact details. */
+  /**
+   * 20261207100000: always returned for a published page (required to
+   * publish). Null only on a page published before the rule, which lacks one.
+   */
   contact_email: string | null;
   contact_phone_e164: string | null;
+  contact_whatsapp_e164: string | null;
   published_at: Date;
 }
 

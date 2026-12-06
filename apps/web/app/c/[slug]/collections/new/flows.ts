@@ -400,7 +400,10 @@ export const FLOWS: readonly Flow[] = [
         hint: "A target gives people something to get behind. Supporters get one-tap amounts automatically.",
       },
       { kind: "whoWhen", sections: ["audience", "timing"], label: "Who can give", heading: "Who can donate?" },
-      EXTRAS_STEP,
+      // No Extras step (session 87, product rule): a fundraiser asks no extra
+      // questions and issues no contributor references, and its "fees"
+      // section above is a preview only — the donor always pays them. The
+      // database enforces all three (20261206100000).
       { kind: "review", sections: ["review"], label: "Review", heading: "Check the campaign" },
     ],
   },

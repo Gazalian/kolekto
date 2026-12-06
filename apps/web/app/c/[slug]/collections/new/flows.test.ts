@@ -49,8 +49,9 @@ describe("every flow is complete", () => {
     // §5 makes the fee decision required at collection level, on every type.
     expect(has(flow, "fees")).toBe(true);
     // §9 puts reference configuration in creation, not only in Settings —
-    // except on a recurring plan, which issues none at creation (20261202100000).
-    expect(has(flow, "reference")).toBe(flow.key !== "recurring");
+    // except on a recurring plan (20261202100000) and a fundraiser (session 87),
+    // which issue none at creation.
+    expect(has(flow, "reference")).toBe(flow.key !== "recurring" && flow.key !== "fundraiser");
     // §26 preserves invitation-group selection.
     expect(has(flow, "audience")).toBe(true);
     // §23 requires a review, and it is always last.
@@ -363,7 +364,19 @@ describe("the 2026-11 redesign: fewer screens, identity first", () => {
 
   it("gives every flow four to six steps", () => {
     const lengths = Object.fromEntries(FLOWS.map((flow) => [flow.key, flow.steps.length]));
-    expect(lengths).toEqual({ fixed: 5, open: 5, tiered: 6, items: 6, ticketing: 6, fundraiser: 5, recurring: 4 });
+    expect(lengths).toEqual({ fixed: 5, open: 5, tiered: 6, items: 6, ticketing: 6, fundraiser: 4, recurring: 4 });
+  });
+
+  it("asks a fundraiser no extra questions and no contributor references (session 87)", () => {
+    const fundraiser = flowFor("fundraiser");
+    expect(has(fundraiser, "questions")).toBe(false);
+    expect(has(fundraiser, "reference")).toBe(false);
+    expect(kindsOf(fundraiser)).toEqual(["story", "goal", "whoWhen", "review"]);
+    // Every other flow that had them keeps them.
+    for (const key of ["fixed", "open", "tiered", "items", "ticketing"]) {
+      expect(has(flowFor(key), "questions"), key).toBe(true);
+      expect(has(flowFor(key), "reference"), key).toBe(true);
+    }
   });
 
   it("asks for the image on the first step, beside the name, in every flow", () => {
@@ -399,7 +412,7 @@ describe("the 2026-11 redesign: fewer screens, identity first", () => {
   });
 
   it("keeps the optional questions and references on one screen", () => {
-    for (const flow of FLOWS.filter((f) => f.key !== "recurring")) {
+    for (const flow of FLOWS.filter((f) => f.key !== "recurring" && f.key !== "fundraiser")) {
       const extras = flow.steps.find((step) => step.kind === "extras")!;
       expect(extras.sections, flow.key).toEqual(["questions", "reference"]);
     }
@@ -410,8 +423,8 @@ describe("the 2026-11 redesign: fewer screens, identity first", () => {
     expect(kindsOf(recurring)).not.toContain("extras");
     expect(sectionsOf(recurring)).not.toContain("questions");
     expect(sectionsOf(recurring)).not.toContain("reference");
-    // The other flows keep both.
-    for (const flow of FLOWS.filter((f) => f.key !== "recurring")) {
+    // The other flows keep both — except a fundraiser (session 87, tested above).
+    for (const flow of FLOWS.filter((f) => f.key !== "recurring" && f.key !== "fundraiser")) {
       expect(sectionsOf(flow), flow.key).toContain("questions");
       expect(sectionsOf(flow), flow.key).toContain("reference");
     }

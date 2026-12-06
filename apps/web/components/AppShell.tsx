@@ -223,7 +223,7 @@ function CommunityCard({ community, name, role }: { community: Community; name: 
   return (
     <div className="mx-3 mt-2 rounded-[16px] border border-[var(--sidebar-line)] bg-[var(--sidebar-chip)] p-3">
       <div className="flex items-center gap-3">
-        <CommunityAvatar name={name} className="h-10 w-10 text-sm" />
+        <CommunityAvatar name={name} url={community.is_personal ? null : community.logo_url} className="h-10 w-10 text-sm" />
         <div className="min-w-0">
           <p className="truncate text-[14px] font-extrabold leading-5 tracking-[-0.015em] text-[var(--sidebar-fg)]" title={name}>
             {name}

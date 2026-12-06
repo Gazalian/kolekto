@@ -66,6 +66,8 @@ import {
   type WizardSnapshot,
 } from "./readiness.ts";
 import { ReviewPanel } from "./ReviewPanel.tsx";
+import { describeThrownSave } from "./save-messages.ts";
+import { isSessionEndedMessage, type SaveFailureCode } from "../../../../../lib/save-result.ts";
 
 /**
  * Creating a collection, in the shape of the thing being created.
@@ -228,6 +230,10 @@ export function NewCollectionForm({
 
   const [flow, setFlow] = useState<Flow>(existing ? flowFor(existing.flowKey) : FLOWS[0]!);
   const steps = [PURPOSE_STEP, ...flow.steps];
+  // Session 87 (product rule): on a fundraiser the donor always pays the
+  // fees. Not a choice the organiser is offered, and the server and the
+  // database enforce it too — this keeps every screen and save consistent.
+  const isFundraiser = flow.category === "fundraiser";
 
   // A resumed draft starts where it stopped, never on the type picker: what
   // kind of collection this is has already been decided by rows that exist.
@@ -236,8 +242,16 @@ export function NewCollectionForm({
     const focused = focusSection ? stepForProblemSection(flowFor(existing.flowKey), focusSection) : null;
     return focused ?? openingStep(existing, canConfigureCodes);
   });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
+  // Set when a save failed because the session has ended: the banner then
+  // offers sign-in in a NEW tab, so this page — and everything typed on it —
+  // stays open to press the button again afterwards.
+  const [sessionEnded, setSessionEnded] = useState(false);
   const errorRef = useRef<HTMLDivElement | null>(null);
+  function setError(message: string | null, code?: SaveFailureCode): void {
+    setErrorText(message);
+    setSessionEnded(message !== null && (code === "UNAUTHENTICATED" || isSessionEndedMessage(message)));
+  }
 
   // "Continue editing" names what is missing: bring that section into view
   // and put the cursor in its first field, once, on arrival.
@@ -293,6 +307,7 @@ export function NewCollectionForm({
   const [questions, setQuestions] = useState<QuestionDraft[]>(existing?.questions ?? []);
   const [visibility, setVisibility] = useState<"public" | "unlisted">(existing?.visibility ?? "unlisted");
   const [feeMode, setFeeMode] = useState<FeeBearerChoice>(existing?.feeMode ?? DEFAULT_FEE_MODE);
+  const feeBearer: FeeBearerChoice = isFundraiser ? "contributor_pays" : feeMode;
   const [codes, setCodes] = useState<CodeDraft>(existing?.codes ?? emptyCodes());
   const codesLocked = existing?.codesLocked ?? false;
   const [audienceMode, setAudienceMode] = useState<CollectionAudienceMode>(
@@ -408,7 +423,7 @@ export function NewCollectionForm({
         ...collectionConfig(),
       });
       if (updated.error) {
-        setError(updated.error);
+        setError(updated.error, updated.code);
         return null;
       }
       return existingRow;
@@ -418,9 +433,9 @@ export function NewCollectionForm({
       // `app.create_collection` copies the COMMUNITY's default fee mode onto
       // the row; sending the wizard's own means a draft abandoned before the
       // fee section stores what the organiser was shown.
-      const created = await createCollectionAction(slug, { communityId, ...collectionConfig(), feeMode });
+      const created = await createCollectionAction(slug, { communityId, ...collectionConfig(), feeMode: feeBearer });
       if (created.error || !created.collectionId || !created.collectionSlug) {
-        setError(created.error ?? "Could not save this collection");
+        setError(created.error ?? "Could not save this collection", created.code);
         return null;
       }
       const row = { id: created.collectionId, slug: created.collectionSlug };
@@ -428,6 +443,16 @@ export function NewCollectionForm({
       setDraftId(row.id);
       setDraftSlug(row.slug);
       setDraftHref(`/c/${slug}/collections/${row.slug}`);
+      // Session 87: the draft now exists, so record it in the address. A
+      // refresh then reopens THIS draft (the page loads `?draft=`) instead of
+      // a blank wizard with the draft somewhere in the list. replaceState
+      // changes no route, so this form — and what is typed in it — stays put.
+      // The state must be null: Next.js only syncs its own router to an
+      // external replaceState whose state it does not recognise as its own,
+      // and an unsynced router puts the old address back on its next update.
+      if (!existing && typeof window !== "undefined" && window.location.pathname.endsWith("/collections/new")) {
+        window.history.replaceState(null, "", `/c/${slug}/collections/new?draft=${row.slug}`);
+      }
       if (created.feeModeError) {
         setError(`Your progress is saved, but who pays the fees was not: ${created.feeModeError}`);
       }
@@ -485,15 +510,7 @@ export function NewCollectionForm({
     try {
       await run();
     } catch (cause) {
-      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      const network = offline || (cause instanceof TypeError && /fetch|network/i.test(cause.message));
-      setError(
-        network
-          ? "Kolekto could not be reached — check your connection and press the button again. Nothing you typed on this step is lost, and earlier steps are saved."
-          : cause instanceof Error && cause.message
-            ? `That did not save: ${cause.message}. Nothing you typed is lost — correct it and try again.`
-            : "That did not save. Nothing you typed is lost — try again.",
-      );
+      setError(...describeThrownSave(cause, typeof navigator === "undefined" || navigator.onLine !== false));
     }
   }
 
@@ -510,10 +527,12 @@ export function NewCollectionForm({
     const has = (section: SectionKind): boolean => stepHas(stepToSave, section);
     if (has("purpose")) return draftRef.current;
 
-    const save = async (what: string, run: () => Promise<{ error?: string }>): Promise<boolean> => {
+    const save = async (what: string, run: () => Promise<{ error?: string; code?: SaveFailureCode }>): Promise<boolean> => {
       const result = await run();
       if (result.error) {
-        setError(`Your progress is saved, but ${what} was not: ${result.error}`);
+        // "Earlier steps", not "your progress": the audience is saved before
+        // this step's other fields, so at that point nothing on THIS step is.
+        setError(`Earlier steps are saved, but ${what} was not: ${result.error}`, result.code);
         return false;
       }
       return true;
@@ -652,7 +671,9 @@ export function NewCollectionForm({
     // Configuration, not a charge. Nothing here records or moves money.
     if (has("fees")) {
       const ok = await save("who pays the fees", () =>
-        setCollectionFeeModeAction(slug, row.slug, { collectionId: row.id, feeMode }),
+        // A fundraiser always sends contributor_pays: that also brings a draft
+        // saved before the rule into line, with an audit row.
+        setCollectionFeeModeAction(slug, row.slug, { collectionId: row.id, feeMode: feeBearer }),
       );
       if (!ok) return null;
     }
@@ -945,6 +966,7 @@ export function NewCollectionForm({
               collectionId={draftId}
               initialUrls={existing?.galleryUrls ?? (coverImageUrl ? [coverImageUrl] : [])}
               ensureCollection={draftForUpload}
+              refreshAfterSave={false}
               unavailableReason={draftId || nameReady ? null : "Add a title first — the photos are saved with it."}
               onChanged={(urls) => setCoverImageUrl(urls[0] ?? null)}
             />
@@ -1083,8 +1105,9 @@ export function NewCollectionForm({
           }
         >
           <FeeConfigurator
-            bearer={feeMode}
+            bearer={feeBearer}
             onBearerChange={setFeeMode}
+            fixedBearer={isFundraiser}
             category={flow.category}
             contributionNoun={flow.vocabulary.contribution}
             amounts={feePreviewRows({ flow, fixedAmount, minAmount, suggestedAmounts, tiers, items })}
@@ -1336,7 +1359,7 @@ export function NewCollectionForm({
           recurrence={recurrence}
           story={story}
           questions={questions}
-          feeMode={feeMode}
+          feeMode={feeBearer}
           codes={codes}
           audienceLabel={AUDIENCE_LABELS[audienceMode].title}
           startsAt={startsAt}
@@ -1372,7 +1395,22 @@ export function NewCollectionForm({
         <div ref={errorRef} role="alert" tabIndex={-1} className="outline-none">
         <Banner tone="danger">
           {error}
-          {draftHref && (
+          {sessionEnded && (
+            <>
+              {" "}
+              {/* A new tab, so this page and what is typed on it stay open. */}
+              <a
+                href={`/login?next=${encodeURIComponent(draftSlug ? `/c/${slug}/collections/${draftSlug}/continue` : `/c/${slug}/collections/new`)}`}
+                target="_blank"
+                rel="noopener"
+                className="font-medium underline"
+              >
+                Sign in again in a new tab
+              </a>
+              , then come back here and press the button again.
+            </>
+          )}
+          {draftHref && !sessionEnded && (
             <>
               {" "}
               <Link href={draftHref} className="font-medium underline">

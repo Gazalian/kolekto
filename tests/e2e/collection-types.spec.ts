@@ -410,8 +410,9 @@ test("a flyer can be uploaded during creation, shown on the public page, and rem
         // creates the draft it is saved against.
         await expect(p.getByText("No image yet")).toBeVisible();
 
-        // The browser holds no storage credential: this posts bytes to a
-        // server action, which is what talks to the bucket.
+        // The browser holds no storage credential: it uploads to a one-time
+        // signed URL the server prepared for this collection (session 87),
+        // and the server confirms the upload before attaching it.
         await p.getByLabel("Collection image").setInputFiles({
           name: "flyer.png",
           mimeType: "image/png",

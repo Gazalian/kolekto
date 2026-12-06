@@ -406,6 +406,7 @@ export type Database = {
           archived_at: string | null
           contact_email: string | null
           contact_phone_e164: string | null
+          contact_whatsapp_e164: string | null
           contact_verified_at: string | null
           created_at: string
           created_by: string
@@ -431,6 +432,7 @@ export type Database = {
           archived_at?: string | null
           contact_email?: string | null
           contact_phone_e164?: string | null
+          contact_whatsapp_e164?: string | null
           contact_verified_at?: string | null
           created_at?: string
           created_by: string
@@ -456,6 +458,7 @@ export type Database = {
           archived_at?: string | null
           contact_email?: string | null
           contact_phone_e164?: string | null
+          contact_whatsapp_e164?: string | null
           contact_verified_at?: string | null
           created_at?: string
           created_by?: string

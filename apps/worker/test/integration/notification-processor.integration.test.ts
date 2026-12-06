@@ -603,4 +603,127 @@ describe("the processor against the real database", () => {
       await sql.end({ timeout: 2 });
     }
   });
+  it("20261207100100: a second-approver change tells the notification contact only, in-app and by email, names and offices but no reason, replay-safe", async () => {
+    const sql = connectVerified(gate.verified(), { max: 1 });
+    const evidence: Record<string, unknown> = {};
+    const OWNER = scope.uuid();
+    const SITTING = scope.uuid();
+    const PROPOSED = scope.uuid();
+    const DECIDER = scope.uuid();
+    const CONTACT = scope.uuid();
+    const OUTSIDER = scope.uuid();
+    const COMMUNITY = scope.uuid();
+    const CONTACT_EMAIL = scope.address();
+    try {
+      await inRollback(sql, async (tx: Tx) => {
+        const people: [string, string][] = [
+          [OWNER, "Gov Owner"],
+          [SITTING, "Gov Sitting"],
+          [PROPOSED, "Gov Proposed"],
+          [DECIDER, "Gov Decider"],
+          [CONTACT, "Gov Contact"],
+          [OUTSIDER, "Gov Outsider"],
+        ];
+        const emails = new Map(people.map(([id]) => [id, id === CONTACT ? CONTACT_EMAIL : scope.address()]));
+        for (const [id, name] of people) {
+          await tx`insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at)
+            values (${id}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${emails.get(id)!}, now())`;
+          await tx`insert into public.users (id, full_name, email) values (${id}, ${name}, ${emails.get(id)!})
+            on conflict (id) do update set full_name = excluded.full_name`;
+        }
+        await tx`insert into public.communities (id, slug, name, type, is_personal, created_by)
+          values (${COMMUNITY}, ${scope.slug()}, 'ITest Governance', 'social_group', false, ${OWNER})`;
+        await tx`insert into public.officer_terms (community_id, user_id, role, title, actor_name_snapshot, start_reason) values
+          (${COMMUNITY}, ${OWNER}, 'owner', 'Chair', 'Gov Owner', 'created'),
+          (${COMMUNITY}, ${SITTING}, 'admin', 'Vice Chair', 'Gov Sitting', 'invited'),
+          (${COMMUNITY}, ${PROPOSED}, 'admin', 'Financial Secretary', 'Gov Proposed', 'invited'),
+          (${COMMUNITY}, ${DECIDER}, 'admin', 'Auditor', 'Gov Decider', 'invited'),
+          (${COMMUNITY}, ${CONTACT}, 'treasurer', 'General Secretary', 'Gov Contact', 'invited')`;
+
+        const as = async <T>(uid: string, fn: () => Promise<T>): Promise<T> => {
+          await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: "authenticated" })}, true)`;
+          await tx`set local role authenticated`;
+          try {
+            return await fn();
+          } finally {
+            await tx`reset role`;
+          }
+        };
+
+        // ── real governance actions under real roles ─────────────────────────
+        await as(OWNER, () => tx`select app.set_governance_contact(${COMMUNITY}::uuid, ${CONTACT}::uuid)`);
+        await as(OWNER, () => tx`select app.set_withdrawal_approver(${COMMUNITY}::uuid, ${SITTING}::uuid, true)`);
+        const requestId = first(
+          await as(OWNER, () =>
+            tx<{ id: string }[]>`select app.request_withdrawal_approver_change(${COMMUNITY}::uuid, ${PROPOSED}::uuid, 'Gov Sitting is stepping down this term') as id`,
+          ),
+        ).id;
+        await as(DECIDER, () => tx`select app.decide_withdrawal_approver_change(${requestId}::uuid, true)`);
+
+        const messages = await tx<{ message: Record<string, unknown> }[]>`
+          select message from pgmq.q_notification_events
+          where message ->> 'community_id' = ${COMMUNITY} and message ->> 'action' like 'withdrawal_approver.%'
+          order by msg_id`;
+        const actions = messages.map((m) => String(m.message["action"]));
+        evidence["queued"] = actions;
+        assert.deepEqual(actions, ["withdrawal_approver.designated", "withdrawal_approver.change_approved"]);
+
+        for (const m of messages) {
+          const out = await processNotificationMessage(tx as unknown as postgres.TransactionSql, m.message);
+          assert.equal(out.outcome, "processed", String(m.message["action"]));
+        }
+
+        const events = await tx<{ event_type: string; payload: Record<string, unknown> }[]>`
+          select event_type, payload from public.notification_events
+          where community_id = ${COMMUNITY} and event_type like 'withdrawal_approver.%' order by created_at, event_type`;
+        assert.equal(events.length, 2);
+        const approved = events.find((e) => e.event_type === "withdrawal_approver.change_approved")!;
+        assert.equal(approved.payload["previous_name"], "Gov Sitting");
+        assert.equal(approved.payload["previous_office"], "Vice Chair");
+        assert.equal(approved.payload["new_name"], "Gov Proposed");
+        assert.equal(approved.payload["new_office"], "Financial Secretary");
+        assert.equal(approved.payload["approved_by_name"], "Gov Decider");
+        assert.equal(approved.payload["approved_by_office"], "Auditor");
+        for (const e of events) {
+          assert.ok(!JSON.stringify(e.payload).includes("stepping down"), "the officer's reason never reaches a notification");
+        }
+
+        const deliveries = await tx<{ channel: string; recipient_user_id: string | null; recipient_address: string | null; status: string }[]>`
+          select d.channel::text as channel, d.recipient_user_id, d.recipient_address, d.status::text as status
+          from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+          where d.community_id = ${COMMUNITY} and e.event_type like 'withdrawal_approver.%'`;
+        evidence["deliveries"] = deliveries.map((d) => `${d.channel}:${d.status}`);
+        assert.ok(deliveries.length > 0);
+        assert.ok(deliveries.every((d) => d.recipient_user_id === CONTACT), "only the notification contact is told");
+        assert.equal(deliveries.filter((d) => d.channel === "in_app").length, 2, "one in-app notice per change");
+        const mail = deliveries.filter((d) => d.channel === "email");
+        assert.equal(mail.length, 2, "one email per change");
+        assert.ok(mail.every((d) => d.status === "pending" && d.recipient_address === CONTACT_EMAIL), "to the contact's confirmed account email");
+
+        // Replay: nothing new.
+        for (const m of messages) await processNotificationMessage(tx as unknown as postgres.TransactionSql, m.message);
+        const again = first(await tx<{ n: number }[]>`
+          select count(*)::int as n from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+          where d.community_id = ${COMMUNITY} and e.event_type like 'withdrawal_approver.%'`).n;
+        assert.equal(again, deliveries.length, "replay created no duplicate delivery");
+
+        // A message naming an account outside the community tells nobody.
+        const forged = {
+          ...messages[1]!.message,
+          audit_log_id: scope.uuid(),
+          object_id: scope.uuid(),
+          after_state: { ...(messages[1]!.message["after_state"] as Record<string, unknown>), notify_user_id: OUTSIDER },
+        };
+        const forgedOut = await processNotificationMessage(tx as unknown as postgres.TransactionSql, forged);
+        assert.equal(forgedOut.outcome, "processed");
+        const toOutsider = first(await tx<{ n: number }[]>`
+          select count(*)::int as n from public.notification_deliveries where recipient_user_id = ${OUTSIDER}`).n;
+        assert.equal(toOutsider, 0, "an account that never held an office here is never told");
+      });
+      console.log("approver-change integration evidence:", JSON.stringify(evidence));
+    } finally {
+      await sql.end({ timeout: 2 });
+    }
+  });
 });
+

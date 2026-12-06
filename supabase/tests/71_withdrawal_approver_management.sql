@@ -1,5 +1,5 @@
 -- ─────────────────────────────────────────────────────────────────────────────
--- 71 — Second-approver management (20261120140000, session 39)
+-- 71 — Second-approver management (20261120140000, session 39; 20261207100100)
 --
 --   · only an owner of THIS community reads candidates / history and
 --     designates, replaces or ends a designation; an admin, a treasurer, the
@@ -7,8 +7,12 @@
 --   · eligible: an active admin or owner term AND an active account; a
 --     treasurer, a collector, an ordinary member, an ended term, another
 --     community's admin, a suspended account and the owner themself are not
---   · replace is atomic and audited once; a failed replace changes nothing
---   · ending is audited; designation rows are never deleted
+--   · 20261207100100: one approver per community; a notification contact
+--     is required first; direct replace / remove / a second designation are
+--     refused; a replacement takes effect only when a different owner or
+--     admin approves the owner's request, atomically, audited once
+--     (governance details in 96_second_approver_governance.sql)
+--   · designation rows are never deleted
 --   · an approval given earlier keeps its recorded approver, basis and audit
 --     after the designation is replaced (history is never rewritten)
 --   · a suspended or ended-term designee loses Approve/Reject at once
@@ -18,7 +22,7 @@
 
 begin;
 set local search_path to extensions, public, app, pg_catalog;
-select plan(54);
+select plan(55);
 
 -- ── Fixtures ────────────────────────────────────────────────────────────────
 -- 1 owner A · 2 admin D1 · 3 admin D2 · 4 treasurer · 5 plain user (no officer
@@ -168,6 +172,12 @@ select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-800
 select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000001', true) $$,
   '%WITHDRAWAL_APPROVER_SELF%', 'the owner cannot designate themself');
 
+-- 20261207100100: the notification contact comes first.
+select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', true) $$,
+  '%GOVERNANCE_CONTACT_REQUIRED%', 'no designation before a notification contact exists');
+select lives_ok($$ select app.set_governance_contact('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000004') $$,
+  'the owner designates the treasurer as notification contact (any current officer may be)');
+
 select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', true), true,
   'the owner designates an eligible admin');
 select is((select full_name || ':' || designated_by_name || ':' || active || ':' || eligible || ':' || officer_role || ':' || (started_at is not null)
@@ -179,8 +189,8 @@ select is((select designated from app.withdrawal_approver_candidates('a7120000-0
 set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000002","role":"authenticated"}';
 select throws_ok($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', true) $$, '42501', null,
   'the designee cannot designate anyone else');
-select throws_ok($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', 'a7110000-0000-4000-8000-000000000003') $$, '42501', null,
-  'nor replace themself');
+select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', 'a7110000-0000-4000-8000-000000000003') $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'nor replace themself');
 
 
 -- ── An owner's request approved by the designee (history to preserve) ───────
@@ -214,33 +224,42 @@ create temporary table tmp_before as
          (select count(*) from public.audit_logs l where l.object_id = w.id and l.action = 'withdrawal.approve') as audits,
          (select l.after_state from public.audit_logs l where l.object_id = w.id and l.action = 'withdrawal.approve') as audit_after
   from public.withdrawals w where w.id = (select id from tmp_w where label = 'w1');
+create temporary table tmp_r (label text primary key, id uuid);
+grant all on tmp_r to authenticated;
 
 
--- ── Replace ─────────────────────────────────────────────────────────────────
+-- ── Replace: only by an approved request (20261207100100) ───────────────────
 
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
-select isnt(app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', 'a7110000-0000-4000-8000-000000000003'),
-  null, 'the owner replaces the designee');
+select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', 'a7110000-0000-4000-8000-000000000003') $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'the owner cannot replace the designee directly');
+select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000006', true) $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'nor add a second approver alongside (one approver per community)');
+insert into tmp_r select 'r1', app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a',
+  'a7110000-0000-4000-8000-000000000003', 'Dayo is relocating abroad for a year');
+select is((select string_agg(full_name || ':' || active, ',' order by full_name)
+           from app.withdrawal_approver_history('a7120000-0000-4000-8000-00000000000a')),
+  'Dayo Admin:true', 'a request alone changes nothing');
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000006","role":"authenticated"}';
+select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r1'), true), 'approved',
+  'a different admin approves the replacement');
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
 select is((select string_agg(full_name || ':' || active || ':' || coalesce(ended_by_name, '-'), ',' order by full_name)
            from app.withdrawal_approver_history('a7120000-0000-4000-8000-00000000000a')),
-  'Dayo Admin:false:Amaka Owner,Efe Admin:true:-', 'the old designation is ended by the owner; the new one is active');
-select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', 'a7110000-0000-4000-8000-000000000006') $$,
-  '%WITHDRAWAL_APPROVER_NOT_DESIGNATED%', 'a designation that already ended cannot be replaced again');
-select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', 'a7110000-0000-4000-8000-000000000004') $$,
-  '%WITHDRAWAL_APPROVER_NOT_ELIGIBLE%', 'replacing with a treasurer is refused');
-select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', 'a7110000-0000-4000-8000-000000000001') $$,
-  '%WITHDRAWAL_APPROVER_SELF%', 'replacing with the owner themself is refused');
+  'Dayo Admin:false:Sola Admin,Efe Admin:true:-', 'the old designation is ended by the approver; the new one is active');
+select throws_like($$ select app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000004', 'Treasurer would be convenient') $$,
+  '%WITHDRAWAL_APPROVER_NOT_ELIGIBLE%', 'proposing a treasurer is refused');
+select throws_like($$ select app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000001', 'I will approve my own withdrawals') $$,
+  '%WITHDRAWAL_APPROVER_SELF%', 'proposing the owner themself is refused');
+select throws_like($$ select app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', 'Efe is already the approver') $$,
+  '%already the second approver%', 'proposing the sitting approver is refused');
 select is((select count(*)::integer from app.withdrawal_approver_history('a7120000-0000-4000-8000-00000000000a')
-           where active and user_id = 'a7110000-0000-4000-8000-000000000003'), 1, 'a refused replace changes nothing');
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000006', true), true,
-  'a second person can be designated alongside (several approvers is the existing policy)');
-select throws_like($$ select app.replace_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', 'a7110000-0000-4000-8000-000000000006') $$,
-  '%WITHDRAWAL_APPROVER_ALREADY_DESIGNATED%', 'replacing with someone already designated is refused');
+           where active), 1, 'exactly one designation is active');
 
 reset role;
 select is((select (before_state->>'user_id') || '>' || (after_state->>'user_id') from public.audit_logs
-           where community_id = 'a7120000-0000-4000-8000-00000000000a' and action = 'withdrawal_approver.replaced'),
+           where community_id = 'a7120000-0000-4000-8000-00000000000a' and action = 'withdrawal_approver.change_approved'),
   'a7110000-0000-4000-8000-000000000002>a7110000-0000-4000-8000-000000000003', 'the replacement is audited once, old and new');
 select is((select approved_by::text || ':' || approved_as || ':' || (approved_at = (select approved_at from tmp_before))
            from public.withdrawals where id = (select id from tmp_w where label = 'w1')),
@@ -254,17 +273,15 @@ select is((select app.withdrawal_approval_basis(w, w.approved_by, w.approved_at)
   'second_approver', 'the approval stays valid for the time it was given');
 
 
--- ── Remove ──────────────────────────────────────────────────────────────────
+-- ── Remove: refused; designations are never deleted ─────────────────────────
 
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', false), true,
-  'the owner removes a designation');
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', false), false,
-  'removing it again changes nothing');
+select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', false) $$,
+  '%WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'the owner cannot remove the designation directly');
 reset role;
 select is((select count(*)::integer from public.audit_logs
-           where community_id = 'a7120000-0000-4000-8000-00000000000a' and action = 'withdrawal_approver.ended'), 1, 'the removal is audited once');
+           where community_id = 'a7120000-0000-4000-8000-00000000000a' and action = 'withdrawal_approver.ended'), 0, 'nothing was ended outside a replacement');
 select throws_ok($$ delete from public.community_withdrawal_approvers where community_id = 'a7120000-0000-4000-8000-00000000000a' $$,
   'P0001', null, 'designations are never deleted');
 
@@ -272,9 +289,9 @@ select throws_ok($$ delete from public.community_withdrawal_approvers where comm
 -- ── Suspended and ended-term designees lose authority at once ───────────────
 
 insert into tmp_w values ('w2', pg_temp.owner_request('approver-mgmt-w2', 200000));
-update public.users set status = 'suspended' where id = 'a7110000-0000-4000-8000-000000000006';
+update public.users set status = 'suspended' where id = 'a7110000-0000-4000-8000-000000000003';
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000006","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000003","role":"authenticated"}';
 select is((select can_decide || ':' || can_reject from app.collection_withdrawals('a7150000-0000-4000-8000-000000000001')
            where id = (select id from tmp_w where label = 'w2')), 'false:false', 'a suspended designee sees no Approve or Reject');
 select throws_ok(format($$ select app.decide_withdrawal(%L, 'approve') $$, (select id from tmp_w where label = 'w2')), '42501', null,
@@ -282,31 +299,48 @@ select throws_ok(format($$ select app.decide_withdrawal(%L, 'approve') $$, (sele
 select throws_ok(format($$ select app.decide_withdrawal(%L, 'reject', 'x') $$, (select id from tmp_w where label = 'w2')), '42501', null,
   'nor reject');
 set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
-select is((select eligible from app.withdrawal_approvers('a7120000-0000-4000-8000-00000000000a') where user_id = 'a7110000-0000-4000-8000-000000000006'),
+select is((select eligible from app.withdrawal_approvers('a7120000-0000-4000-8000-00000000000a') where user_id = 'a7110000-0000-4000-8000-000000000003'),
   false, 'the owner sees the suspended designee as not eligible');
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000006', false), true,
-  'the owner ends that designation');
-select throws_like($$ select app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000006', true) $$,
-  '%WITHDRAWAL_APPROVER_NOT_ELIGIBLE%', 'a suspended admin cannot be designated');
+insert into tmp_r select 'r2', app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a',
+  'a7110000-0000-4000-8000-000000000002', 'Efe''s account is suspended');
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000003","role":"authenticated"}';
+select throws_ok(format($$ select app.decide_withdrawal_approver_change(%L, true) $$, (select id from tmp_r where label = 'r2')), '42501', null,
+  'a suspended admin cannot approve a replacement');
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000006","role":"authenticated"}';
+select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r2'), true), 'approved',
+  'another admin approves replacing the suspended designee');
 
--- An admin designated and then removed from office.
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000003', true), true,
-  'the owner designates another admin');
+-- The new designee removed from office.
 reset role;
 update public.officer_terms set ended_at = now(), end_reason = 'removed'
-  where community_id = 'a7120000-0000-4000-8000-00000000000a' and user_id = 'a7110000-0000-4000-8000-000000000003' and ended_at is null;
+  where community_id = 'a7120000-0000-4000-8000-00000000000a' and user_id = 'a7110000-0000-4000-8000-000000000002' and ended_at is null;
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000003","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000002","role":"authenticated"}';
 select throws_ok(format($$ select app.decide_withdrawal(%L, 'approve') $$, (select id from tmp_w where label = 'w2')), '42501', null,
   'a designee whose admin term ended cannot approve');
 set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
 select is((select eligible from app.withdrawal_approver_history('a7120000-0000-4000-8000-00000000000a')
-           where active and user_id = 'a7110000-0000-4000-8000-000000000003'), false, 'the history shows that designation as no longer eligible');
+           where active and user_id = 'a7110000-0000-4000-8000-000000000002'), false, 'the history shows that designation as no longer eligible');
 
--- The normal path still works afterwards.
-select is(app.set_withdrawal_approver('a7120000-0000-4000-8000-00000000000a', 'a7110000-0000-4000-8000-000000000002', true), true,
-  'the owner designates an eligible admin again');
-set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000002","role":"authenticated"}';
+-- The normal path still works afterwards: reinstated Efe decides.
+reset role;
+update public.users set status = 'active' where id = 'a7110000-0000-4000-8000-000000000003';
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000001","role":"authenticated"}';
+insert into tmp_r select 'r3', app.request_withdrawal_approver_change('a7120000-0000-4000-8000-00000000000a',
+  'a7110000-0000-4000-8000-000000000006', 'Dayo has left the committee');
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000003","role":"authenticated"}';
+select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r3'), true), 'approved',
+  'an eligible admin approves the new designee');
+reset role;
+alter table public.community_withdrawal_approvers disable trigger community_withdrawal_approvers_guard;
+update public.community_withdrawal_approvers set started_at = started_at - interval '1 minute'
+  where user_id = 'a7110000-0000-4000-8000-000000000006' and ended_at is null;
+alter table public.community_withdrawal_approvers enable trigger community_withdrawal_approvers_guard;
+update public.officer_terms set started_at = started_at - interval '1 minute'
+  where user_id = 'a7110000-0000-4000-8000-000000000006' and ended_at is null;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"a7110000-0000-4000-8000-000000000006","role":"authenticated"}';
 select is(app.decide_withdrawal((select id from tmp_w where label = 'w2'), 'approve')::text, 'approved', 'who then approves the owner''s request');
 
 

@@ -63,6 +63,10 @@ export const WATCHED_ACTIONS = [
   "payment.captured",
   "payment.needs_review",
   "payment.failed",
+  // Second-approver governance (20261207100100/20261207100200): the first
+  // designation and an approved replacement → the notification contact.
+  "withdrawal_approver.designated",
+  "withdrawal_approver.change_approved",
 ] as const;
 
 export type WatchedAction = (typeof WATCHED_ACTIONS)[number];
@@ -221,6 +225,9 @@ export type RecipientPlan =
   | { readonly kind: "member_self" }
   | { readonly kind: "officers_with_permission"; readonly permission: string }
   | { readonly kind: "officer_term_holder" }
+  // The officer the owner chose to be told about second-approver changes,
+  // named by the audit row and re-checked against the community's officers.
+  | { readonly kind: "governance_contact" }
   | { readonly kind: "nobody" }
   // Organiser payment reminders (20261117100500): the members the organiser
   // chose, named by the audit row's reminder_batch_id and re-checked by
@@ -261,6 +268,9 @@ export function recipientPlan(action: string): RecipientPlan {
     case "officer_invitation.accept":
     case "officer_term.end":
       return { kind: "officer_term_holder" };
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved":
+      return { kind: "governance_contact" };
     default:
       return { kind: "nobody" };
   }
@@ -328,6 +338,8 @@ export interface PayloadFacts {
   readonly targetAudience?: string | null;
   /** Member announcements: group ids when target=groups. */
   readonly targetGroupIds?: readonly string[] | null;
+  /** Second-approver change (20261207100100): read from the audit row by parseApproverChange. */
+  readonly approverChange?: ApproverChange | null;
 }
 
 /**
@@ -394,6 +406,25 @@ export function buildPayload(message: AuditMessage, facts: PayloadFacts): Payloa
         community_name: text(facts.communityName, 120),
         community_slug: slug,
       };
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved": {
+      const c = facts.approverChange ?? null;
+      return {
+        ...base,
+        community_name: text(facts.communityName, 120),
+        community_slug: slug,
+        previous_name: text(c?.previousName, 120),
+        previous_office: text(c?.previousOffice, 80),
+        new_name: text(c?.newName, 120),
+        new_office: text(c?.newOffice, 80),
+        requested_by_name: text(c?.requestedByName, 120),
+        approved_by_name: text(c?.approvedByName, 120),
+        approved_by_office: text(c?.approvedByOffice, 80),
+        // No reason: an officer's free text never goes into a notification
+        // (decision record §5). It stays in the request history in Settings.
+        changed_at: c?.changedAt ?? null,
+      };
+    }
     default:
       return base;
   }
@@ -507,4 +538,46 @@ function collectionAnnouncementFields(action: string, facts: PayloadFacts): Payl
     }
   }
   return out;
+}
+
+// ── Second-approver changes (20261207100100) ─────────────────────────────────
+
+export interface ApproverChange {
+  /** The notification contact at the time of the change; the only recipient. */
+  readonly notifyUserId: string | null;
+  readonly previousName: string | null;
+  readonly previousOffice: string | null;
+  readonly newName: string | null;
+  readonly newOffice: string | null;
+  readonly requestedByName: string | null;
+  readonly approvedByName: string | null;
+  readonly approvedByOffice: string | null;
+  readonly changedAt: string | null;
+}
+
+/**
+ * Read a withdrawal_approver.designated / change_approved after_state. The
+ * database functions write it (no client can write the audit log); this is a
+ * defensive read all the same: wrong types become null, ids must be UUIDs,
+ * the timestamp must be ISO-shaped. Nothing else in the object is used —
+ * in particular not change_reason, an officer's free text.
+ */
+export function parseApproverChange(afterState: Record<string, unknown> | null): ApproverChange {
+  const s = (key: string, max: number): string | null => {
+    const v = afterState?.[key];
+    return typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : null;
+  };
+  const notify = afterState?.["notify_user_id"];
+  const changed = afterState?.["changed_at"];
+  return {
+    notifyUserId: typeof notify === "string" && UUID_RE.test(notify) ? notify.toLowerCase() : null,
+    previousName: s("previous_name", 120),
+    previousOffice: s("previous_office", 80),
+    newName: s("new_name", 120),
+    newOffice: s("new_office", 80),
+    requestedByName: s("requested_by_name", 120),
+    approvedByName: s("approved_by_name", 120),
+    approvedByOffice: s("approved_by_office", 80),
+    changedAt: typeof changed === "string" && SAFE_ISO.test(changed) ? changed : null,
+  };
 }

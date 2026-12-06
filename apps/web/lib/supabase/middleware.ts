@@ -1,6 +1,8 @@
 import { loadConfig } from "@kolekto/config";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isTransientAuthFailure, SERVER_ACTION_HEADER } from "../auth-check.ts";
+import { SESSION_ENDED_MESSAGE } from "../save-result.ts";
 
 const AUTH_PATHS = ["/login", "/signup", "/verify", "/forgot-password", "/reset-password"];
 const ONBOARDING_PATHS = ["/welcome", "/setup"];
@@ -110,6 +112,21 @@ export function redirectWithRefreshedCookies(from: NextResponse, destination: UR
 }
 
 /**
+ * The answer to a server action with no session: 401, `text/plain` exactly
+ * (Next only surfaces the body when the content type is precisely that), and
+ * any cookies this pass changed — the same reason as
+ * `redirectWithRefreshedCookies`.
+ */
+export function sessionEndedResponse(from: NextResponse): NextResponse {
+  const to = new NextResponse(SESSION_ENDED_MESSAGE, { status: 401 });
+  to.headers.set("content-type", "text/plain");
+  for (const cookie of from.cookies.getAll()) {
+    to.cookies.set(cookie);
+  }
+  return to;
+}
+
+/**
  * Refreshes the Supabase session cookie on every request (@supabase/ssr's
  * required middleware pattern — without this, a Server Component sees a
  * stale or expired session) and redirects unauthenticated requests away from
@@ -140,13 +157,32 @@ export async function updateSession(request: NextRequest) {
 
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
 
   if (!user && !isPublicPath(pathname)) {
+    // Session 87: the auth server could not be reached (or failed). That is
+    // not a sign-out, so it is not answered with the sign-in page: the
+    // request goes on, and the page or action makes its own checks (every
+    // one of them still re-checks the session, and RLS holds regardless).
+    if (isTransientAuthFailure(authError)) return response;
+
+    // A server action expects a Flight response. Redirecting its POST to the
+    // sign-in page handed it HTML, which Next reports only as "An unexpected
+    // response was received from the server" — the wizard's mystery failure.
+    // A plain-text 401 is surfaced by Next as this exact sentence instead
+    // (server-action-reducer: status >= 400 with text/plain), and the page
+    // that sent it stays open with everything typed in it.
+    if (request.method === "POST" && request.headers.has(SERVER_ACTION_HEADER)) {
+      return sessionEndedResponse(response);
+    }
+
     const redirectUrl = new URL("/login", request.url);
-    redirectUrl.searchParams.set("next", pathname);
+    // The query is kept too, so "Continue editing → ?section=…" and a
+    // wizard's `?draft=` survive signing in again.
+    redirectUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return redirectWithRefreshedCookies(response, redirectUrl);
   }
 
@@ -156,11 +192,16 @@ export async function updateSession(request: NextRequest) {
     }
 
     if (!isPublicPath(pathname) || isOnboardingPath(pathname)) {
-      const { data: userRow } = await supabase
+      const { data: userRow, error: userRowError } = await supabase
         .from("users")
         .select("onboarding_completed_at")
         .eq("id", user.id)
-        .single();
+        .maybeSingle();
+
+      // Session 87: a read that FAILED says nothing about onboarding. It used
+      // to count as "not onboarded", which bounced a signed-in organiser to
+      // /welcome and from there to /communities — away from the wizard.
+      if (userRowError) return response;
 
       const onboarded = !!userRow?.onboarding_completed_at;
 

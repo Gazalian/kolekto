@@ -68,11 +68,14 @@ export interface Community {
   institution: string | null;
   contact_email: string | null;
   contact_phone_e164: string | null;
+  /** 20261207100000: required with email and phone to publish the public page. */
+  contact_whatsapp_e164: string | null;
   verification_status: VerificationStatus;
   verified_at: string | null;
   show_officers_publicly: boolean;
   /** 20261122140000: null = public page not published. */
   public_page_published_at: string | null;
+  /** Unused since 20261207100000: a published page always shows its contact details. */
   public_contact_visible: boolean;
   created_by: string;
   created_at: string;

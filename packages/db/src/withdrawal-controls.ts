@@ -119,7 +119,8 @@ export async function verifyWithdrawalOtp(
 
 // ── Designated second approvers (20261120100000, 20261120140000) ─────────────
 // Owner only (the database checks): who may approve a withdrawal requested by
-// a community owner. Several designations may be active at once.
+// a community owner. Since 20261207100100: exactly ONE at a time, replaced
+// only through an approved request (below).
 
 export interface WithdrawalApproverCandidate {
   userId: string;
@@ -144,6 +145,8 @@ export interface WithdrawalApproverDesignation {
   eligible: boolean;
   /** Their current admin/owner role, or null when they no longer hold one. */
   officerRole: "owner" | "admin" | null;
+  /** 20261207100100: the office they hold now (title, else role name); null once they hold none. */
+  office: string | null;
 }
 
 export async function listWithdrawalApproverCandidates(caller: CallerContext, communityId: string): Promise<WithdrawalApproverCandidate[]> {
@@ -182,6 +185,7 @@ export async function listWithdrawalApproverHistory(caller: CallerContext, commu
       active: boolean;
       eligible: boolean;
       officer_role: "owner" | "admin" | null;
+      office: string | null;
     }[]>`select * from app.withdrawal_approver_history(${communityId})`,
   );
   return rows.map((r) => ({
@@ -195,10 +199,15 @@ export async function listWithdrawalApproverHistory(caller: CallerContext, commu
     active: r.active,
     eligible: r.eligible,
     officerRole: r.officer_role,
+    office: r.office,
   }));
 }
 
-/** Designate (active = true) or end (false). False: nothing changed (already so). */
+/**
+ * The FIRST designation (active = true) when none is in place and a
+ * notification contact exists. Since 20261207100100 the database refuses a
+ * second designation and ending one (WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL).
+ */
 export async function setWithdrawalApprover(
   caller: CallerContext,
   input: { communityId: string; userId: string; active: boolean },
@@ -209,16 +218,138 @@ export async function setWithdrawalApprover(
   return row?.changed === true;
 }
 
-/** Ends one designation and starts another in one transaction. Returns the new designation id. */
-export async function replaceWithdrawalApprover(
+// ── Second-approver governance (20261207100100) ──────────────────────────────
+// The notification contact ("General Secretary" contact) and replacement
+// requests. Every rule — owner requests, a different owner or admin decides,
+// never the proposed approver, one pending at a time — is the database's.
+
+export interface GovernanceContact {
+  userId: string;
+  fullName: string;
+  /** Their officer title, else role name; null when they no longer hold a term. */
+  office: string | null;
+  since: string;
+  designatedByName: string;
+  /** Still a current officer with an active account. */
+  eligible: boolean;
+}
+
+/** Owners and admins. Null when none is designated. */
+export async function getGovernanceContact(caller: CallerContext, communityId: string): Promise<GovernanceContact | null> {
+  const [row] = await asUser(caller, (tx) =>
+    tx<{ user_id: string; full_name: string; office: string | null; since: Date; designated_by_name: string; eligible: boolean }[]>`
+      select * from app.governance_contact(${communityId})
+    `,
+  );
+  return row
+    ? {
+        userId: row.user_id,
+        fullName: row.full_name,
+        office: row.office,
+        since: row.since.toISOString(),
+        designatedByName: row.designated_by_name,
+        eligible: row.eligible,
+      }
+    : null;
+}
+
+/** Owner only: any current officer of the community. */
+export async function setGovernanceContact(caller: CallerContext, input: { communityId: string; userId: string }): Promise<void> {
+  await asUser(caller, (tx) => tx`select app.set_governance_contact(${input.communityId}, ${input.userId})`);
+}
+
+export type ApproverChangeStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+export interface ApproverChangeRequest {
+  requestId: string;
+  status: ApproverChangeStatus;
+  currentName: string;
+  currentOffice: string | null;
+  proposedUserId: string;
+  proposedName: string;
+  proposedOffice: string;
+  reason: string;
+  requestedByName: string;
+  requestedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  requestedByMe: boolean;
+  canDecide: boolean;
+  canCancel: boolean;
+}
+
+/** Owners and admins: the latest 20 requests, newest first. */
+export async function listApproverChangeRequests(caller: CallerContext, communityId: string): Promise<ApproverChangeRequest[]> {
+  const rows = await asUser(caller, (tx) =>
+    tx<{
+      request_id: string;
+      status: ApproverChangeStatus;
+      current_name: string;
+      current_office: string | null;
+      proposed_user_id: string;
+      proposed_name: string;
+      proposed_office: string;
+      reason: string;
+      requested_by_name: string;
+      requested_at: Date;
+      decided_by_name: string | null;
+      decided_at: Date | null;
+      decision_note: string | null;
+      requested_by_me: boolean;
+      can_decide: boolean;
+      can_cancel: boolean;
+    }[]>`select * from app.withdrawal_approver_change_requests(${communityId})`,
+  );
+  return rows.map((r) => ({
+    requestId: r.request_id,
+    status: r.status,
+    currentName: r.current_name,
+    currentOffice: r.current_office,
+    proposedUserId: r.proposed_user_id,
+    proposedName: r.proposed_name,
+    proposedOffice: r.proposed_office,
+    reason: r.reason,
+    requestedByName: r.requested_by_name,
+    requestedAt: r.requested_at.toISOString(),
+    decidedByName: r.decided_by_name,
+    decidedAt: iso(r.decided_at),
+    decisionNote: r.decision_note,
+    requestedByMe: r.requested_by_me,
+    canDecide: r.can_decide,
+    canCancel: r.can_cancel,
+  }));
+}
+
+/** Owner (not the sitting approver). Returns the request id. Nothing changes until approved. */
+export async function requestApproverChange(
   caller: CallerContext,
-  input: { communityId: string; fromUserId: string; toUserId: string },
+  input: { communityId: string; proposedUserId: string; reason: string },
 ): Promise<string> {
   const [row] = await asUser(caller, (tx) =>
-    tx<{ id: string }[]>`select app.replace_withdrawal_approver(${input.communityId}, ${input.fromUserId}, ${input.toUserId}) as id`,
+    tx<{ id: string }[]>`select app.request_withdrawal_approver_change(${input.communityId}, ${input.proposedUserId}, ${input.reason}) as id`,
   );
-  if (!row) throw new Error("replace_withdrawal_approver returned no row");
+  if (!row) throw new Error("request_withdrawal_approver_change returned no row");
   return row.id;
+}
+
+/** A different owner or admin, never the proposed approver. */
+export async function decideApproverChange(
+  caller: CallerContext,
+  input: { requestId: string; approve: boolean; note?: string | undefined },
+): Promise<"approved" | "rejected"> {
+  const [row] = await asUser(caller, (tx) =>
+    tx<{ outcome: "approved" | "rejected" }[]>`
+      select app.decide_withdrawal_approver_change(${input.requestId}, ${input.approve}, ${input.note ?? null}) as outcome
+    `,
+  );
+  if (!row) throw new Error("decide_withdrawal_approver_change returned no row");
+  return row.outcome;
+}
+
+/** The requester or an owner. */
+export async function cancelApproverChange(caller: CallerContext, requestId: string): Promise<void> {
+  await asUser(caller, (tx) => tx`select app.cancel_withdrawal_approver_change(${requestId})`);
 }
 
 // ── Member one-time code (worker delivery) ───────────────────────────────────

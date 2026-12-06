@@ -55,6 +55,7 @@ import {
   parseAnnouncementBody,
   parseAnnounceGroupIds,
   parseAnnounceTarget,
+  parseApproverChange,
   parseAuditMessage,
   parseChangedFields,
   parseReminderBatchId,
@@ -202,6 +203,13 @@ export async function processNotificationMessage(
       await notifyPublisher(tx, msg, event.id);
     }
 
+    // Second-approver change (20261207100100): the notification contact's
+    // confirmed account email, as an essential notice. Same rules as the
+    // publisher notice: feature-detected, one row per address, never throws.
+    if (eventPolicy(msg.action)?.emailFanout === "governance_contact" && facts.recipientHints.contactUserId) {
+      await notifyAccountHolder(tx, msg, event.id, facts.recipientHints.contactUserId);
+    }
+
     return { outcome: "processed", deliveries: recipients.length, email };
   });
 }
@@ -218,6 +226,16 @@ export async function processNotificationMessage(
  */
 async function notifyPublisher(sql: Db, msg: AuditMessage, eventId: string): Promise<void> {
   if (msg.actor_type !== "officer" || !msg.actor_user_id) return;
+  await notifyAccountHolder(sql, msg, eventId, msg.actor_user_id);
+}
+
+/**
+ * One essential email delivery to an account holder (the publisher, or the
+ * governance notification contact) at their confirmed account email. The
+ * event_key makes the event idempotent and the duplicate-address check makes
+ * this row idempotent, so a redelivered message sends nothing twice.
+ */
+async function notifyAccountHolder(sql: Db, msg: AuditMessage, eventId: string, userId: string): Promise<void> {
 
   // Feature-detect the helper so a worker on an older database (or without the
   // grant) keeps processing the rest of the message.
@@ -228,7 +246,7 @@ async function notifyPublisher(sql: Db, msg: AuditMessage, eventId: string): Pro
   if (probe?.available !== true) return;
 
   const [actor] = await sql<{ address: string | null; assurance: string | null; skip_reason: string | null }[]>`
-    select address, assurance, skip_reason from app.evaluate_actor_email(${msg.actor_user_id}::uuid)
+    select address, assurance, skip_reason from app.evaluate_actor_email(${userId}::uuid)
   `;
   if (!actor || actor.address === null || actor.assurance === null) return;
 
@@ -256,7 +274,7 @@ async function notifyPublisher(sql: Db, msg: AuditMessage, eventId: string): Pro
       ${eventId}::uuid,
       ${msg.community_id}::uuid,
       null,
-      ${msg.actor_user_id}::uuid,
+      ${userId}::uuid,
       ${actor.address},
       ${actor.assurance},
       'email',
@@ -750,7 +768,13 @@ interface Recipient {
 interface Facts {
   payload: PayloadFacts;
   /** Ids read while gathering facts, so recipient resolution does not re-query them. */
-  recipientHints: { memberUserId?: string | null; memberId?: string | null; termUserId?: string | null };
+  recipientHints: {
+    memberUserId?: string | null;
+    memberId?: string | null;
+    termUserId?: string | null;
+    /** Second-approver changes: the notification contact, verified as an officer of this community. */
+    contactUserId?: string | null;
+  };
 }
 
 async function readFacts(
@@ -876,6 +900,29 @@ async function readFacts(
       };
     }
 
+    case "withdrawal_approver.designated":
+    case "withdrawal_approver.change_approved": {
+      const change = parseApproverChange(msg.after_state);
+      const [cm] = await sql<{ slug: string; name: string }[]>`
+        select slug, name from public.communities where id = ${msg.community_id}::uuid
+      `;
+      // The contact named in the audit row must hold (or have held) an office
+      // in THIS community: a message never sends a community's governance news
+      // to an account outside it, whatever the queue says.
+      const [officer] = change.notifyUserId
+        ? await sql<{ ok: boolean }[]>`
+            select exists (
+              select 1 from public.officer_terms ot
+              where ot.community_id = ${msg.community_id}::uuid and ot.user_id = ${change.notifyUserId}::uuid
+            ) as ok
+          `
+        : [];
+      return {
+        payload: { communitySlug: cm?.slug ?? null, communityName: cm?.name ?? null, approverChange: change },
+        recipientHints: { contactUserId: officer?.ok === true ? change.notifyUserId : null },
+      };
+    }
+
     default:
       return { payload: {}, recipientHints: {} };
   }
@@ -932,6 +979,9 @@ async function resolveRecipients(sql: Db, msg: AuditMessage, hints: Facts["recip
 
     case "officer_term_holder":
       return hints.termUserId ? [{ member_id: null, user_id: hints.termUserId }] : [];
+
+    case "governance_contact":
+      return hints.contactUserId ? [{ member_id: null, user_id: hints.contactUserId }] : [];
 
     case "nobody":
       return [];
