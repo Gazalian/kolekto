@@ -92,12 +92,12 @@ select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-800
 set local role authenticated;
 select pg_temp.as_user(2);
 select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
-  '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an admin officer cannot publish (owner only)');
+  '42501', 'FORBIDDEN: you cannot publish this community''s public page', 'an admin officer cannot publish (community.manage_public_page: owner role, or granted)');
 select pg_temp.as_user(9);
 select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000a', true) $$,
-  '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an outsider cannot publish');
+  '42501', 'FORBIDDEN: you cannot publish this community''s public page', 'an outsider cannot publish');
 select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-0000000000ff', true) $$,
-  '42501', 'FORBIDDEN: only the community owner can publish its public page', 'an unknown community is refused the same way');
+  '42501', 'FORBIDDEN: you cannot publish this community''s public page', 'an unknown community is refused the same way');
 
 select pg_temp.as_user(1);
 select throws_ok($$ select app.set_community_public_page('a7420000-0000-4000-8000-00000000000c', true) $$,

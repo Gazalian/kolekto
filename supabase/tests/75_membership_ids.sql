@@ -4,8 +4,10 @@
 --
 --   · the four new permissions belong to the owner role only by default
 --   · an owner can grant a DELEGABLE permission to one officer term; nobody
---     else can grant; money / officer permissions are never delegable; the
---     grant stops working when revoked or when the term ends
+--     else can grant; ownership powers are never grantable (20261208100100,
+--     owner brief 2026-12-06, superseded Q2: an owner may now give money and
+--     access-management permissions too); the grant stops working when
+--     revoked or when the term ends
 --   · format settings: validation, upper-casing, reserved prefixes, audit
 --   · issue: format must match current settings; good-standing members only
 --     (unclaimed counts — owner decision Q8); one live ID per member; unique
@@ -78,11 +80,11 @@ select results_eq(
             ('owner', 'membership.issue_ids'), ('owner', 'officer.delegate') $$,
   'the four new permissions belong to the owner role only'
 );
-select bag_eq(
-  $$ select key from public.permissions where delegable $$,
-  $$ values ('membership.configure_ids'), ('membership.issue_ids'), ('member.suspend'),
-            ('member.create'), ('member.edit'), ('invite.approve') $$,
-  'only membership-management permissions are delegable (no money, officer or ownership permission)'
+select is_empty(
+  $$ select key from public.permissions
+     where delegable and key in ('officer.remove_owner', 'handover.initiate', 'community.archive',
+                                 'community.submit_verification', 'billing.change') $$,
+  '20261208100100: no ownership power is grantable to an official'
 );
 
 set local role authenticated;
@@ -103,11 +105,11 @@ select throws_like(
 
 select pg_temp.as_user('1');
 select throws_like(
-  $$ select app.grant_officer_permission('a7530000-0000-4000-8000-000000000002', 'withdrawal.request') $$,
-  '%NOT_DELEGABLE%', 'a money permission cannot be delegated');
+  $$ select app.grant_officer_permission('a7530000-0000-4000-8000-000000000002', 'officer.remove_owner') $$,
+  '%NOT_DELEGABLE%', 'removing an owner cannot be granted');
 select throws_like(
-  $$ select app.grant_officer_permission('a7530000-0000-4000-8000-000000000002', 'officer.delegate') $$,
-  '%NOT_DELEGABLE%', 'the power to delegate cannot itself be delegated');
+  $$ select app.grant_officer_permission('a7530000-0000-4000-8000-000000000002', 'handover.initiate') $$,
+  '%NOT_DELEGABLE%', 'starting a leadership handover cannot be granted');
 select throws_like(
   $$ select app.grant_officer_permission('a7530000-0000-4000-8000-000000000001', 'member.suspend') $$,
   '%NOT_NEEDED%', 'granting to an owner term is refused');

@@ -11,7 +11,7 @@
 
 begin;
 set local search_path to extensions, public, app, pg_catalog;
-select plan(38);
+select plan(39);
 
 -- ── Fixtures ─────────────────────────────────────────────────────────────────
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -312,9 +312,19 @@ select ok(
 -- ── Officer invitations (OFF-01) ─────────────────────────────────────────────
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"99999999-9999-4999-8999-999999999991","role":"authenticated"}';
+-- 20261208100100: predefined-role invitations are retired; an official is
+-- invited with a title and an explicit permission set.
+select throws_like(
+  $$ select * from app.create_officer_invitation(
+       '88888888-8888-4888-8888-888888888881', 'admin', 'Team Admin', null,
+       'App Invitee', null, 'invitee@app.example.test') $$,
+  'ROLE_INVITATIONS_RETIRED%',
+  'a predefined-role (admin) invitation is refused: officials are invited with explicit permissions'
+);
 create temporary table tmp_officer_invite as
-  select * from app.create_officer_invitation(
-    '88888888-8888-4888-8888-888888888881', 'admin', 'Team Admin', null,
+  select * from app.create_official_invitation(
+    '88888888-8888-4888-8888-888888888881', 'Team Admin',
+    array['community.view_dashboard', 'member.create'], null,
     'App Invitee', null, 'invitee@app.example.test'
   );
 reset role;
@@ -338,7 +348,7 @@ select ok(
   exists (
     select 1 from public.officer_terms
     where id = (select officer_term_id from tmp_accepted)
-      and user_id = '99999999-9999-4999-8999-999999999994' and role = 'admin' and ended_at is null
+      and user_id = '99999999-9999-4999-8999-999999999994' and role = 'official' and ended_at is null
   ),
   'the invitee accepting creates their officer_term (OFF-01)'
 );

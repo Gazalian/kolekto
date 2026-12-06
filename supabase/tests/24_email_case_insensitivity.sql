@@ -78,14 +78,14 @@ select ok(
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"5a000000-0000-4000-8000-000000000001","role":"authenticated"}';
 create temporary table tmp_exact_invite as
-  select * from app.create_officer_invitation(
-    '5b000000-0000-4000-8000-00000000000a', 'admin', 'Exact Admin', null,
+  select * from app.create_official_invitation(
+    '5b000000-0000-4000-8000-00000000000a', 'Exact Admin', array['community.view_dashboard'], null,
     'Exact Case', null, 'exact.case@example.test'
   );
 -- The officer typed the address with capitals. The invitee's account is lower case.
 create temporary table tmp_mixed_invite as
-  select * from app.create_officer_invitation(
-    '5b000000-0000-4000-8000-00000000000a', 'treasurer', 'Mixed Treasurer', null,
+  select * from app.create_official_invitation(
+    '5b000000-0000-4000-8000-00000000000a', 'Mixed Treasurer', array['transaction.view'], null,
     'Ada Case', null, 'Ada.Case@Example.TEST'
   );
 reset role;
@@ -176,7 +176,7 @@ select ok(
     select 1 from public.officer_terms
     where community_id = '5b000000-0000-4000-8000-00000000000a'
       and user_id = '5a000000-0000-4000-8000-000000000003'
-      and role = 'treasurer' and ended_at is null
+      and role = 'official' and title = 'Mixed Treasurer' and ended_at is null
   ),
   'the mixed-case acceptance granted exactly the invited role to the right person'
 );
