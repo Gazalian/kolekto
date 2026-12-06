@@ -72,6 +72,45 @@ export const createOfficerInvitationSchema = z
 
 export type CreateOfficerInvitationInput = z.infer<typeof createOfficerInvitationSchema>;
 
+// ── Permission-based officials (20261208100100) ─────────────────────────────
+// Shape only: which permissions the caller may give is decided by the
+// database (app.permissions_assignable_by), at save and at acceptance.
+
+const permissionKeySchema = z.string().regex(/^[a-z_]+\.[a-z_]+$/, "Unknown permission");
+const permissionListSchema = z.array(permissionKeySchema).max(60).transform((list) => [...new Set(list)].sort());
+export const officialTitleSchema = z
+  .string()
+  .trim()
+  .min(2, "Give an office or title of at least 2 characters")
+  .max(60, "Keep the office or title under 60 characters");
+
+export const createOfficialInvitationSchema = z
+  .object({
+    communityId: z.string().uuid(),
+    title: officialTitleSchema,
+    permissions: permissionListSchema,
+    delegationScope: permissionListSchema.default([]),
+    inviteeName: z.string().trim().min(2, "Give the person's full name").max(120),
+    inviteePhoneE164: memberPhoneSchema.optional(),
+    inviteeEmail: z.string().trim().email("Enter a valid email address").optional(),
+  })
+  .refine((v) => v.inviteePhoneE164 || v.inviteeEmail, {
+    message: "Add an email address or a phone number so the invitation can reach them",
+    path: ["inviteeEmail"],
+  });
+
+export type CreateOfficialInvitationInput = z.infer<typeof createOfficialInvitationSchema>;
+
+export const setOfficialAccessSchema = z.object({
+  officerTermId: z.string().uuid(),
+  title: officialTitleSchema,
+  permissions: permissionListSchema,
+  /** Undefined keeps the current scope (and only an owner may change it). */
+  delegationScope: permissionListSchema.optional(),
+});
+
+export type SetOfficialAccessInput = z.infer<typeof setOfficialAccessSchema>;
+
 export const invitationTokenSchema = z.object({
   token: z.string().trim().min(1, "Missing invitation token"),
 });

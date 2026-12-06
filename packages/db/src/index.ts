@@ -7,6 +7,7 @@ export * from "./collection-money.ts";
 export * from "./recurring.ts";
 export * from "./community-overview.ts";
 export * from "./membership.ts";
+export * from "./official-access.ts";
 export * from "./bank-accounts.ts";
 export * from "./withdrawal-controls.ts";
 export * from "./public-read.ts";
