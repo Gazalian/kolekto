@@ -1152,10 +1152,12 @@ export type Database = {
           expires_at: string
           handover_id: string | null
           id: string
+          delegation_scope: string[] | null
           invited_by: string
           invitee_email: string | null
           invitee_name: string | null
           invitee_phone_e164: string | null
+          permissions: string[] | null
           revoked_at: string | null
           role: Database["public"]["Enums"]["officer_role"]
           scope: Json | null
@@ -1174,10 +1176,12 @@ export type Database = {
           expires_at?: string
           handover_id?: string | null
           id?: string
+          delegation_scope?: string[] | null
           invited_by: string
           invitee_email?: string | null
           invitee_name?: string | null
           invitee_phone_e164?: string | null
+          permissions?: string[] | null
           revoked_at?: string | null
           role: Database["public"]["Enums"]["officer_role"]
           scope?: Json | null
@@ -1196,10 +1200,12 @@ export type Database = {
           expires_at?: string
           handover_id?: string | null
           id?: string
+          delegation_scope?: string[] | null
           invited_by?: string
           invitee_email?: string | null
           invitee_name?: string | null
           invitee_phone_e164?: string | null
+          permissions?: string[] | null
           revoked_at?: string | null
           role?: Database["public"]["Enums"]["officer_role"]
           scope?: Json | null
@@ -1488,19 +1494,21 @@ export type Database = {
         | "declined"
         | "expired"
         | "revoked"
-      officer_role: "owner" | "admin" | "treasurer" | "collector" | "viewer"
+      officer_role: "owner" | "admin" | "treasurer" | "collector" | "viewer" | "official"
       officer_term_end_reason:
         | "handover"
         | "removed"
         | "resigned"
         | "recovered"
         | "account_closed"
+        | "access_changed"
       officer_term_start_reason:
         | "created"
         | "invited"
         | "handover"
         | "recovery"
         | "migration"
+        | "access_changed"
       participation_mode: "open" | "managed"
       payment_plan: "full_only" | "installments_allowed"
       user_status: "active" | "suspended" | "closed"
@@ -1715,13 +1723,14 @@ export const Constants = {
         "expired",
         "revoked",
       ],
-      officer_role: ["owner", "admin", "treasurer", "collector", "viewer"],
+      officer_role: ["owner", "admin", "treasurer", "collector", "viewer", "official"],
       officer_term_end_reason: [
         "handover",
         "removed",
         "resigned",
         "recovered",
         "account_closed",
+        "access_changed",
       ],
       officer_term_start_reason: [
         "created",
@@ -1729,6 +1738,7 @@ export const Constants = {
         "handover",
         "recovery",
         "migration",
+        "access_changed",
       ],
       participation_mode: ["open", "managed"],
       payment_plan: ["full_only", "installments_allowed"],

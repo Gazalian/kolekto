@@ -4,20 +4,28 @@ import {
   attestCommunityNotice,
   cancelApproverChange,
   createOfficerInvitation,
+  createOfficialInvitation,
   DatabaseError,
   decideApproverChange,
   endOfficerTerm,
   requestApproverChange,
   revokeCommunityNotice,
   revokeOfficerInvitation,
+  setCommunityEmailTopic,
   setCommunityLogo,
   setCommunityPublicPage,
   setGovernanceContact,
+  setOfficialAccess,
   setWithdrawalApprover,
   updateCommunityProfile,
 } from "@kolekto/db";
 import { approverErrorMessage } from "./approver-view.ts";
-import { createOfficerInvitationSchema, updateCommunityProfileSchema } from "@kolekto/validation";
+import {
+  createOfficerInvitationSchema,
+  createOfficialInvitationSchema,
+  setOfficialAccessSchema,
+  updateCommunityProfileSchema,
+} from "@kolekto/validation";
 import { revalidatePath } from "next/cache";
 import { requireCallerContext } from "../../../../lib/caller.ts";
 import { confirmCommunityLogo, prepareCommunityLogoUpload, removeCommunityLogo } from "../../../../lib/community-logo.ts";
@@ -125,21 +133,85 @@ export async function removeCommunityLogoAction(slug: string, communityId: strin
   return { ok: true };
 }
 
-export async function createOfficerInvitationAction(
+// ── Permission-based officials (20261208100100) ─────────────────────────────
+// The browser sends a title and a list of permission keys; the database
+// decides whether the caller may give each one (owner: any grantable
+// permission; an official who manages access: only within the scope an owner
+// set), never to themself or an owner, and re-checks at acceptance.
+
+function officialAccessFailure(error: unknown, fallback: string): ActionResult {
+  if (!(error instanceof DatabaseError)) return { error: fallback };
+  switch (error.code) {
+    case "OUTSIDE_DELEGATION_SCOPE":
+      return { error: "You can only give or remove permissions an owner has allowed you to hand on." };
+    case "NOT_GRANTABLE":
+      return { error: "One of those permissions belongs to owners only and cannot be given to an official." };
+    case "NOT_DELEGABLE_SCOPE":
+      return { error: "Starting withdrawals, second approval and managing access can never be handed on by a delegate." };
+    case "SCOPE_WITHOUT_DELEGATE":
+      return { error: "Choose what someone may hand on only when they can manage officials' access." };
+    case "OWNER_ONLY":
+      return { error: "Only an owner can change what an official may hand on to others." };
+    case "SELF_ACCESS":
+      return { error: "You cannot change your own access. Ask an owner." };
+    case "OWNER_ACCESS_FIXED":
+      return { error: "An owner's access cannot be changed here." };
+    case "PEER_ADMIN":
+      return { error: "Only an owner can change or remove someone who also manages officials' access." };
+    case "TITLE_REQUIRED":
+      return { error: "Give an office or title of 2 to 60 characters." };
+    case "TERM_ENDED":
+    case "NOT_FOUND":
+      return { error: "That official is no longer active. Reload to see the current team." };
+    case "FORBIDDEN":
+      return { error: "You do not have permission to manage officials' access in this community." };
+    default:
+      return { error: messageFrom(error, fallback) };
+  }
+}
+
+export async function createOfficialInvitationAction(
   slug: string,
-  communityId: string,
-  formData: FormData,
+  input: {
+    communityId: string;
+    title: string;
+    permissions: string[];
+    delegationScope?: string[];
+    inviteeName: string;
+    inviteeEmail?: string;
+    inviteePhoneE164?: string;
+  },
+): Promise<ActionResult & { token?: string }> {
+  const parsed = createOfficialInvitationSchema.safeParse({
+    ...input,
+    inviteeEmail: input?.inviteeEmail?.trim() || undefined,
+    inviteePhoneE164: input?.inviteePhoneE164?.trim() || undefined,
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the details and try again." };
+  const caller = await requireCallerContext();
+  try {
+    const { token } = await createOfficialInvitation(caller, parsed.data);
+    revalidatePath(`/c/${slug}/settings`);
+    return { ok: true, token };
+  } catch (error) {
+    return officialAccessFailure(error, "Could not create the invitation");
+  }
+}
+
+/** Co-owner invitations keep the predefined owner role (full control, by design). */
+export async function createOwnerInvitationAction(
+  slug: string,
+  input: { communityId: string; title?: string; inviteeName?: string; inviteeEmail?: string; inviteePhoneE164?: string },
 ): Promise<ActionResult & { token?: string }> {
   const parsed = createOfficerInvitationSchema.safeParse({
-    communityId,
-    role: formData.get("role"),
-    title: formData.get("title") || undefined,
-    inviteeName: formData.get("inviteeName") || undefined,
-    inviteePhoneE164: formData.get("inviteePhoneE164") || undefined,
-    inviteeEmail: formData.get("inviteeEmail") || undefined,
+    communityId: input?.communityId,
+    role: "owner",
+    title: input?.title?.trim() || undefined,
+    inviteeName: input?.inviteeName?.trim() || undefined,
+    inviteeEmail: input?.inviteeEmail?.trim() || undefined,
+    inviteePhoneE164: input?.inviteePhoneE164?.trim() || undefined,
   });
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
-
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the details and try again." };
   const caller = await requireCallerContext();
   try {
     const { token } = await createOfficerInvitation(caller, parsed.data);
@@ -147,6 +219,51 @@ export async function createOfficerInvitationAction(
     return { ok: true, token };
   } catch (error) {
     return { error: messageFrom(error, "Could not create the invitation") };
+  }
+}
+
+export async function setOfficialAccessAction(
+  slug: string,
+  input: { officerTermId: string; title: string; permissions: string[]; delegationScope?: string[] | undefined },
+): Promise<ActionResult & { officerTermId?: string }> {
+  const parsed = setOfficialAccessSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the details and try again." };
+  const caller = await requireCallerContext();
+  let officerTermId: string;
+  try {
+    officerTermId = await setOfficialAccess(caller, parsed.data);
+  } catch (error) {
+    return officialAccessFailure(error, "The changes could not be saved. Nothing was changed.");
+  }
+  revalidatePath(`/c/${slug}`, "layout");
+  return { ok: true, officerTermId };
+}
+
+// ── Community email switches (20261208100200) ───────────────────────────────
+
+export async function setCommunityEmailTopicAction(
+  slug: string,
+  communityId: string,
+  topic: string,
+  enabled: boolean,
+): Promise<ActionResult & { enabled?: boolean }> {
+  if (!COMMUNITY_UUID.test(String(communityId)) || typeof enabled !== "boolean" || !["announcements", "updates", "reminders"].includes(topic)) {
+    return { error: "That setting could not be saved." };
+  }
+  const caller = await requireCallerContext();
+  try {
+    const saved = await setCommunityEmailTopic(caller, {
+      communityId,
+      topic: topic as "announcements" | "updates" | "reminders",
+      enabled,
+    });
+    revalidatePath(`/c/${slug}/settings`);
+    return { ok: true, enabled: saved };
+  } catch (error) {
+    if (error instanceof DatabaseError && (error.code === "FORBIDDEN" || error.sqlState === "42501")) {
+      return { error: "You do not have permission to change member email settings." };
+    }
+    return { error: messageFrom(error, "That setting could not be saved. Try again.") };
   }
 }
 
@@ -286,7 +403,7 @@ export async function cancelApproverChangeAction(slug: string, requestId: string
   return { ok: true };
 }
 
-/** D-J: owner-only. The database refuses anyone else, and a page without its contact details (app.set_community_public_page). */
+/** D-J: holders of community.manage_public_page (owners by default). The database refuses anyone else, and a page without its contact details (app.set_community_public_page). */
 export async function setCommunityPublicPageAction(slug: string, communityId: string, published: boolean): Promise<ActionResult> {
   if (typeof published !== "boolean") return { error: "Could not update the public page" };
   const caller = await requireCallerContext();
@@ -294,7 +411,7 @@ export async function setCommunityPublicPageAction(slug: string, communityId: st
     await setCommunityPublicPage(caller, { communityId, published });
   } catch (error) {
     if (error instanceof DatabaseError && error.code === "FORBIDDEN") {
-      return { error: "Only the community owner can change the public page." };
+      return { error: "You do not have permission to publish or unpublish this community's public page." };
     }
     if (error instanceof DatabaseError && error.code === "PUBLIC_CONTACT_REQUIRED") {
       return { error: "Add the community's contact email, phone and WhatsApp number in the profile above, then publish." };

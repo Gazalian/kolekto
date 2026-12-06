@@ -763,7 +763,7 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     const invitee = await addConfirmedUser("Runtime Invitee");
     const invitation = await asUser(c.ownerId, async (tx) => {
       const [row] = await tx<{ token: string }[]>`
-        select token from app.create_officer_invitation(${c.communityId}::uuid, 'admin'::public.officer_role, null, null, 'Runtime Invitee', null, ${invitee.email}::extensions.citext)`;
+        select token from app.create_official_invitation(${c.communityId}::uuid, 'Secretary', array['community.view_dashboard']::text[], null, 'Runtime Invitee', null, ${invitee.email}::extensions.citext)`;
       return row!;
     });
     const termId = await asUser(invitee.userId, async (tx) => {

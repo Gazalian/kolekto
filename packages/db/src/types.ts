@@ -14,7 +14,7 @@
  * instead of growing a duplicate shape here.
  */
 
-export type OfficerRole = "owner" | "admin" | "treasurer" | "collector" | "viewer";
+export type OfficerRole = "owner" | "admin" | "treasurer" | "collector" | "viewer" | "official";
 export type CommunityType =
   | "personal"
   | "university_association"
@@ -208,6 +208,10 @@ export interface OfficerInvitation {
   accepted_at: string | null;
   invited_by: string;
   created_at: string;
+  /** 20261208100100: an official invitation's exact permission set (null for co-owner and legacy invitations). */
+  permissions: string[] | null;
+  /** 20261208100100: what an invited access manager may hand on (owner-set); null otherwise. */
+  delegation_scope: string[] | null;
 }
 
 export type CollectionCategory = "dues" | "contribution" | "event" | "fundraiser" | "items" | "other";

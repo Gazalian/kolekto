@@ -29,7 +29,8 @@ type Open =
  *
  *   · owner: the notification contact, the one second approver, the first
  *     designation, replacement requests and the history;
- *   · admin: replacement requests waiting for a decision, and their history.
+ *   · admin: anyone else who may decide replacement requests (a legacy admin
+ *     or an official who manages access): pending requests and their history.
  *
  * Every change is re-checked by the database (two people for a replacement,
  * never the proposed approver deciding, one approver per community), so what
@@ -42,6 +43,7 @@ export function WithdrawalApprovers({
   state,
   contactChoices,
   onInviteAdmin,
+  loadError,
 }: {
   slug: string;
   communityId: string;
@@ -51,6 +53,8 @@ export function WithdrawalApprovers({
   /** Owner only: every current officer, as "Name — Office". */
   contactChoices: ApproverChoice[];
   onInviteAdmin: () => void;
+  /** Why the section could not be loaded (names a missing migration when that is the cause). */
+  loadError?: string | null;
 }) {
   const [open, setOpen] = useState<Open>(null);
   const [flash, setFlash] = useState<Flash>(null);
@@ -67,8 +71,8 @@ export function WithdrawalApprovers({
         </h2>
         <p className="text-sm text-[var(--color-text-muted)]">
           A withdrawal a community owner requests must be reviewed by the community&rsquo;s one second approver, after the requester verifies it
-          with the code sent to their email. Nobody approves their own withdrawal. Only a current admin or co-owner can be the second approver;
-          the treasurer role alone does not give approval authority. Once someone is in place, changing them needs a second person&rsquo;s
+          with the code sent to their email. Nobody approves their own withdrawal. Only an owner, an admin, or an official given the
+          &ldquo;second approver&rdquo; permission can be chosen; an office title such as Treasurer gives no approval authority by itself. Once someone is in place, changing them needs a second person&rsquo;s
           approval, and the notification contact is told about every change.
         </p>
       </div>
@@ -76,7 +80,7 @@ export function WithdrawalApprovers({
       {flash && <Banner tone={flash.tone}>{flash.text}</Banner>}
 
       {state === null ? (
-        <Banner tone="danger">The second-approver details could not be loaded. Reload the page to try again.</Banner>
+        <Banner tone="danger">{loadError ?? "The second-approver details could not be loaded. Reload the page to try again."}</Banner>
       ) : (
         <>
           {mode === "owner" && <OwnerNotices state={state} />}
@@ -224,11 +228,11 @@ function CurrentApprover({
       return (
         <div className="flex flex-col gap-2 rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] p-4">
           <p className="text-sm text-[var(--color-text-muted)]">
-            Nobody in this community can be the second approver yet. Invite someone you trust as an <strong>admin</strong>; once they accept,
-            you can designate them here.
+            Nobody in this community can be the second approver yet. Invite someone you trust as an official with the{" "}
+            <strong>second approver</strong> permission (or give it to an existing official); once they accept, you can designate them here.
           </p>
           <Button size="sm" variant="secondary" className="w-fit" onClick={onInviteAdmin}>
-            Invite an admin
+            Invite an official
           </Button>
         </div>
       );
@@ -296,8 +300,8 @@ function PendingRequest({
       {!request.canDecide && (
         <p className="text-xs text-[var(--color-text-muted)]">
           {request.requestedByMe
-            ? "A different owner or admin must approve this before it takes effect."
-            : "You are the proposed approver, so a different owner or admin must decide."}
+            ? "A different owner, admin or official who manages access must approve this before it takes effect."
+            : "You are the proposed approver, so a different owner, admin or official who manages access must decide."}
         </p>
       )}
       {(request.canDecide || request.canCancel) && (
@@ -508,7 +512,7 @@ function DesignateDialog({
   return (
     <Dialog open={open} onClose={close} title="Designate the second approver">
       <div className="flex flex-col gap-4">
-        <PersonSelect label="Second approver" placeholder="Choose an admin or co-owner" value={choice} onChange={setChoice} choices={choices} />
+        <PersonSelect label="Second approver" placeholder="Choose an eligible officer" value={choice} onChange={setChoice} choices={choices} />
         {chosen && (
           <p className="rounded-[var(--radius-md)] bg-[var(--color-surface-sunken)] p-3 text-sm text-[var(--color-text)]">
             <strong>{chosen}</strong> will review, approve or reject withdrawals requested by a community owner — never their own. This takes
@@ -566,7 +570,7 @@ function RequestDialog({
           <span className="text-xs font-medium uppercase tracking-[0.08em] text-[var(--color-text-muted)]">Current second approver</span>
           <span className="font-medium text-[var(--color-text)]">{currentLabel}</span>
         </div>
-        <PersonSelect label="Proposed second approver" placeholder="Choose an admin or co-owner" value={choice} onChange={setChoice} choices={choices} />
+        <PersonSelect label="Proposed second approver" placeholder="Choose an eligible officer" value={choice} onChange={setChoice} choices={choices} />
         <TextAreaField
           label="Reason for the change"
           hint={`Required, 10 to 500 characters (${reasonLength}/500). Kept permanently in the community's history.`}
@@ -577,7 +581,7 @@ function RequestDialog({
           onChange={(e) => setReason(e.currentTarget.value)}
         />
         <p className="text-sm text-[var(--color-text-muted)]">
-          Nothing changes yet. A different owner or admin — not you, and not the person proposed — must approve the request. Until then{" "}
+          Nothing changes yet. A different owner, admin or official who manages access — not you, and not the person proposed — must approve the request. Until then{" "}
           {currentLabel || "the current approver"} stays in place.
           {contactLabel ? ` ${contactLabel} is notified once it is approved.` : ""}
         </p>
@@ -595,7 +599,7 @@ function RequestDialog({
               if (result.error) return setError(result.error);
               setChoice("");
               setReason("");
-              onDone({ tone: "success", text: `Request sent. ${chosen ?? "The proposed approver"} takes over once another owner or admin approves it.` });
+              onDone({ tone: "success", text: `Request sent. ${chosen ?? "The proposed approver"} takes over once another authorised officer approves it.` });
             });
           }}
         />
