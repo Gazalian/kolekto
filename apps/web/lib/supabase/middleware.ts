@@ -50,6 +50,18 @@ export function isPublicCollectionPath(pathname: string): boolean {
   return segments.length === 2 && !APP_SEGMENTS.has(segments[0]!);
 }
 
+/**
+ * `/{community-slug}` — a community's public page (20261122140000). Public
+ * for the same reason as a collection page: the people it is for have no
+ * account. The page reads through `app.get_public_community`, which returns
+ * only a published page's whitelisted fields and 404s otherwise, so this
+ * check only decides whether to bounce the request to sign-in.
+ */
+export function isPublicCommunityPath(pathname: string): boolean {
+  const segments = pathname.split("/").filter(Boolean);
+  return segments.length === 1 && !APP_SEGMENTS.has(segments[0]!);
+}
+
 /** The pages under a collection that a contributor (no account) reaches while paying. */
 const PUBLIC_PAYMENT_PAGES = new Set([
   // Where the provider sends the contributor back; verifies and captures.
@@ -78,6 +90,7 @@ export function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/" ||
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
+    isPublicCommunityPath(pathname) ||
     isPublicCollectionPath(pathname) ||
     isPublicPaymentPath(pathname)
   );
