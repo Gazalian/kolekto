@@ -45,7 +45,7 @@ function msg(patch: Record<string, unknown> = {}): AuditMessage {
 }
 
 describe("the watched actions", () => {
-  it("are exactly the seventeen approved ones (M13.3: + remind, remind_unpaid, publish_remind_unpaid, announce_update; 20261116: + four payment events; 20261207: + two second-approver changes)", () => {
+  it("are exactly the twenty approved ones (M13.3: + remind, remind_unpaid, publish_remind_unpaid, announce_update; 20261116: + four payment events; 20261207: + two second-approver changes; 20261209: + three access changes)", () => {
     assert.deepEqual(
       [...WATCHED_ACTIONS].sort(),
       [
@@ -66,6 +66,9 @@ describe("the watched actions", () => {
         "payment.failed",
         "withdrawal_approver.designated",
         "withdrawal_approver.change_approved",
+        "officer.access_changed",
+        "officer.grant_permission",
+        "officer.revoke_permission",
       ].sort(),
     );
   });
