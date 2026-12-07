@@ -188,6 +188,15 @@ describe("the access-change email", () => {
     assert.ok(!r.text.includes("billing"));
   });
 
+  it("a title-only change, as the trigger queues it (20261210110000: before_state is {title}), names both titles", () => {
+    const msg = message("officer.access_changed", { officer_user_id: OFFICIAL, title: "Treasurer", permissions: ["balance.view"], granted: [], removed: [] }, { title: "Secretary" });
+    const payload = buildPayload(msg, { communityName: "Access Union", communitySlug: "access-union", accessChange: parseAccessChange(msg.action, msg.after_state, msg.before_state) });
+    assert.equal(payload["previous_title"], "Secretary");
+    const r = render("officer.access_changed", payload);
+    assert.ok(r.text.includes("Office or title: Secretary → Treasurer"));
+    assert.ok(!r.text.includes("You can now:") && !r.text.includes("You can no longer:"));
+  });
+
   it("single grant and single revoke render too", () => {
     assert.ok(render("officer.grant_permission", { ...base, granted: "member.edit" }).text.includes("You can now:\n  • Edit member records"));
     assert.ok(render("officer.revoke_permission", { ...base, removed: "member.edit" }).text.includes("You can no longer:\n  • Edit member records"));
