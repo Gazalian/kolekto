@@ -6,6 +6,7 @@ import { Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { attestCommunityNoticeAction, revokeCommunityNoticeAction, setCommunityEmailTopicAction } from "./actions.ts";
+import { SAVE_UNREACHABLE_MESSAGE, saveSwitch } from "./switch-save.ts";
 
 /**
  * Settings → Notifications (20261208100200). Every switch here changes what
@@ -83,16 +84,12 @@ export function NotificationSettings({
     setSaving(topic);
     setMessage(null);
     startTransition(async () => {
-      const result = await setCommunityEmailTopicAction(slug, communityId, topic, next);
+      // Not saved (refused, or never reached the server): the switch goes back
+      // to where the database still has it.
+      const outcome = await saveSwitch(previous, next, () => setCommunityEmailTopicAction(slug, communityId, topic, next));
       setSaving(null);
-      if (result.error) {
-        // Not saved: put the switch back where the database still has it.
-        setValues((v) => ({ ...v, [topic]: previous }));
-        setMessage({ tone: "danger", text: result.error });
-        return;
-      }
-      setValues((v) => ({ ...v, [topic]: result.enabled ?? next }));
-      setMessage({ tone: "success", text: "Saved." });
+      setValues((v) => ({ ...v, [topic]: outcome.value }));
+      setMessage(outcome.message);
     });
   }
 
@@ -100,7 +97,13 @@ export function NotificationSettings({
     setSaving("master");
     setMessage(null);
     startTransition(async () => {
-      const result = next ? await attestCommunityNoticeAction(slug, communityId) : await revokeCommunityNoticeAction(slug, communityId);
+      let result: { error?: string };
+      try {
+        result = next ? await attestCommunityNoticeAction(slug, communityId) : await revokeCommunityNoticeAction(slug, communityId);
+      } catch {
+        // Never reached the server: nothing changed, so the switch (still the saved value) stays.
+        result = { error: SAVE_UNREACHABLE_MESSAGE };
+      }
       setSaving(null);
       setConfirmOff(false);
       if (result.error) {
