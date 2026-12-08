@@ -849,6 +849,81 @@ describe("M13.2 Phase 7 — the real worker process", () => {
     });
   });
 
+  it("EV-4b: later access changes to the same official each get their own notice and email; a refused change sends nothing; replaying a later change creates nothing new", async () => {
+    const c = await newCommunity();
+    const official = await addConfirmedUser("Runtime Official");
+    const termId = scope.uuid();
+    await admin`insert into public.officer_terms (id, community_id, user_id, role, title, actor_name_snapshot, start_reason)
+      values (${termId}, ${c.communityId}, ${official.userId}, 'official', 'Secretary', 'Runtime Official', 'invited')`;
+    const emailsSent = async () => (await deliveries(c.communityId)).filter((d) => d.channel === "email" && d.status === "sent");
+    const save = (title: string, permissions: string[]) =>
+      asUser(c.ownerId, (tx) => tx`select app.set_official_access(${termId}::uuid, ${title}, ${permissions}::text[])`);
+
+    await withWorker("ev4b-repeated-access-changes", normalWorker(), async (worker) => {
+      await whileSendingEnabled(async () => {
+        // 1. Grant two. 2. Remove one (same official, same term, a later change).
+        // 3. Several at once plus a new title: one notice for the one save.
+        const saves: [string, string[]][] = [
+          ["Secretary", ["balance.view", "member.edit"]],
+          ["Secretary", ["balance.view"]],
+          ["Treasurer", ["transaction.view", "member.create"]],
+        ];
+        for (const [i, [title, permissions]] of saves.entries()) {
+          await save(title, permissions);
+          await until(`notice ${i + 1} to be sent`, async () => ((await emailsSent()).length === i + 1 ? true : null));
+        }
+        // 4. A refused change (the official may not manage access) sends nothing.
+        await assert.rejects(asUser(official.userId, (tx) => tx`select app.set_official_access(${termId}::uuid, 'Owner', array['audit.view']::text[])`));
+        await waitForTicks(2);
+
+        const evs = await events(c.communityId);
+        assert.equal(evs.length, 3, "three saves that changed something → three events");
+        assert.equal(new Set(evs.map((e) => e.event_key)).size, 3, "each event has its own key");
+        assert.ok(evs.every((e) => e.event_type === "officer.access_changed"));
+        assert.deepEqual(evs.map((e) => [e.payload["granted"] ?? null, e.payload["removed"] ?? null]), [
+          ["balance.view,member.edit", null],
+          [null, "member.edit"],
+          ["member.create,transaction.view", "balance.view"],
+        ]);
+        assert.equal(evs[2]!.payload["title"], "Treasurer");
+        assert.equal(evs[2]!.payload["previous_title"], "Secretary");
+
+        const sent = await emailsSent();
+        assert.ok(sent.every((d) => d.recipient_address === official.email), "every email goes to the official");
+        const inApp = await admin<{ recipient_user_id: string }[]>`
+          select recipient_user_id::text as recipient_user_id from public.notification_deliveries
+          where community_id = ${c.communityId}::uuid and channel = 'in_app'`;
+        assert.deepEqual(inApp.map((r) => r.recipient_user_id), [official.userId, official.userId, official.userId], "three in-app notices, to the official only");
+
+        await assertDeliveredOnce(sent[0]!, official.email, evs[0]!.payload, "officer.access_changed",
+          [COMMUNITY_NAME, "You can now:", "View balances and withdrawals", "Edit member records", "Runtime Owner"], WORKER_APP_BASE_URL);
+        const removal = await assertDeliveredOnce(sent[1]!, official.email, evs[1]!.payload, "officer.access_changed",
+          [COMMUNITY_NAME, "You can no longer:", "Edit member records", "Runtime Owner"], WORKER_APP_BASE_URL);
+        assert.ok(!removal.Subject.includes("removed"), "one permission left: access changed, not removed");
+        await assertDeliveredOnce(sent[2]!, official.email, evs[2]!.payload, "officer.access_changed",
+          [COMMUNITY_NAME, "Secretary → Treasurer", "View transactions and contributions", "Add, import or invite members", "You can no longer:", "View balances and withdrawals"], WORKER_APP_BASE_URL);
+        evidence.reading("EV-4b sent", { emails: sent.map((d) => d.id) });
+        await until("the queue to empty", queueEmpty);
+
+        // Replaying the second change's message (built from its audit row, as the trigger builds it) dedupes on the audit id.
+        const [audit] = await admin<{ id: string; after_state: Record<string, unknown>; created_at: Date }[]>`
+          select id::text as id, after_state, created_at from public.audit_logs
+          where community_id = ${c.communityId}::uuid and action = 'officer.access_changed' order by created_at offset 1 limit 1`;
+        const replayed = await seedOwnQueueMessage(admin, harness.testOwner, {
+          audit_log_id: audit!.id, community_id: c.communityId, action: "officer.access_changed", actor_type: "officer",
+          actor_user_id: c.ownerId, actor_name: "Runtime Owner", object_type: "officer_term", object_id: termId,
+          after_state: audit!.after_state, created_at: audit!.created_at.toISOString(),
+        });
+        await until("the replay to be acknowledged", async () => worker.linesFor("notification_event_processed").some((l) => l["msg_id"] === replayed));
+        await waitForTicks(2);
+        assert.equal((await events(c.communityId)).length, 3, "replay: no fourth event");
+        assert.equal((await deliveries(c.communityId)).filter((d) => d.channel === "email").length, 3, "replay: no fourth email");
+        assert.equal((await deliveries(c.communityId)).filter((d) => d.channel === "in_app").length, 3, "replay: no fourth in-app notice");
+        await assertDeliveredOnce(sent[1]!, official.email, evs[1]!.payload, "officer.access_changed", [COMMUNITY_NAME], WORKER_APP_BASE_URL);
+      });
+    });
+  });
+
   // ── Skips are acknowledged and visible ──────────────────────────────────────
 
   it("RT-4: messages the processor refuses are acknowledged, create nothing, and leave a log line with a stable reason", async () => {

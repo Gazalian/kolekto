@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { eventChannelRequirement, eventPolicy } from "../src/communication-policy.ts";
 import { hasTemplate, renderTemplate, type EventContext } from "../src/notification-email-templates.ts";
 import { OFFICIAL_PERMISSION_LABELS, labelPermissions } from "../src/official-permission-labels.ts";
-import { buildPayload, isWatchedAction, parseAccessChange, recipientPlan, type AuditMessage } from "../src/notification-rules.ts";
+import { buildPayload, eventKey, isWatchedAction, parseAccessChange, recipientPlan, type AuditMessage } from "../src/notification-rules.ts";
 
 // 20261209100000: an official is told when their own access changes.
 
@@ -45,6 +45,17 @@ describe("access changes: watched, essential, told to the official", () => {
       assert.equal(hasTemplate(action), true);
     });
   }
+});
+
+describe("event keys for access changes", () => {
+  it("every audited change to the same official is its own event; a replay of one change is not", () => {
+    for (const action of ["officer.access_changed", "officer.grant_permission", "officer.revoke_permission"]) {
+      const first = eventKey(action, "term-1", "audit-1");
+      const second = eventKey(action, "term-1", "audit-2");
+      assert.notEqual(first, second, `${action}: a later change to the same term must not be swallowed`);
+      assert.equal(eventKey(action, "term-1", "audit-1"), first, `${action}: a replay keeps its key`);
+    }
+  });
 });
 
 describe("parseAccessChange", () => {
@@ -175,6 +186,15 @@ describe("the access-change email", () => {
     assert.ok(r.text.includes("View balances and withdrawals"));
     assert.ok(r.text.includes("2 other permissions from your previous role"));
     assert.ok(!r.text.includes("billing"));
+  });
+
+  it("a title-only change, as the trigger queues it (20261210110000: before_state is {title}), names both titles", () => {
+    const msg = message("officer.access_changed", { officer_user_id: OFFICIAL, title: "Treasurer", permissions: ["balance.view"], granted: [], removed: [] }, { title: "Secretary" });
+    const payload = buildPayload(msg, { communityName: "Access Union", communitySlug: "access-union", accessChange: parseAccessChange(msg.action, msg.after_state, msg.before_state) });
+    assert.equal(payload["previous_title"], "Secretary");
+    const r = render("officer.access_changed", payload);
+    assert.ok(r.text.includes("Office or title: Secretary → Treasurer"));
+    assert.ok(!r.text.includes("You can now:") && !r.text.includes("You can no longer:"));
   });
 
   it("single grant and single revoke render too", () => {
