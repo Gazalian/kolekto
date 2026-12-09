@@ -45,6 +45,8 @@ import type { RollCounts } from "./roll.ts";
 import { CodeSettingsPanel } from "./CodeSettingsPanel.tsx";
 import { SettingsPanel } from "./SettingsPanel.tsx";
 import { FinancialOverview } from "./FinancialOverview.tsx";
+import { OptionSales } from "./OptionSales.tsx";
+import { buildOptionSales, type OptionSalesInput } from "./option-sales.ts";
 import { ContributorsPanel } from "./ContributorsPanel.tsx";
 import {
   useCollectionMoney,
@@ -160,6 +162,7 @@ export function CollectionDetailClient({
   checkInPeople,
   checkInTotals,
   overview,
+  optionSales,
   expected,
   payoutAccounts,
   payoutAccountsUnderReview,
@@ -194,6 +197,8 @@ export function CollectionDetailClient({
   checkInTotals: { expected: number; inside: number; left: number; notArrived: number };
   /** Null when this officer may not see payments on this collection. */
   overview: OverviewView | null;
+  /** Units sold per tier or item (applied contributions); null when not read or not a tier/item collection. */
+  optionSales: OptionSalesInput[] | null;
   /** Who is expected to pay and what they still owe; null when this collection has no expected list. */
   expected: ExpectedView | null;
   /** This officer's verified payout accounts (masked); null when they could not be read. */
@@ -216,6 +221,19 @@ export function CollectionDetailClient({
   const isEvent = collection.category === "event";
   const isTiered = collection.amount_model === "tiers";
   const isRecurring = collection.schedule === "recurring";
+
+  // Sales per ticket type, option or item: only where payments buy named options.
+  const optionSalesView = optionSales
+    ? buildOptionSales({
+        category: collection.category,
+        amountModel: collection.amount_model,
+        options:
+          collection.amount_model === "items"
+            ? items.map((item) => ({ id: item.id, name: item.name, hidden: item.hidden, sortOrder: item.sort_order, limit: item.quantity_available }))
+            : tiers.map((tier) => ({ id: tier.id, name: tier.name, hidden: tier.hidden, sortOrder: tier.sort_order, limit: tier.quantity_limit })),
+        sales: optionSales,
+      })
+    : null;
 
   /**
    * The sections this collection actually has (M7.6 part C).
@@ -601,6 +619,8 @@ export function CollectionDetailClient({
               }
             />
           )}
+
+          {overview && status !== "draft" && optionSalesView && <OptionSales view={optionSalesView} />}
 
           {withdrawMessage && <Banner tone="success">{withdrawMessage}</Banner>}
           {moneyError && (

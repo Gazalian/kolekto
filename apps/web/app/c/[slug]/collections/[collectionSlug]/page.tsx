@@ -19,6 +19,7 @@ import {
   countCollectionAudience,
   getCollectionExpectedSummary,
   getCollectionFinancialOverview,
+  getCollectionOptionSales,
   getCollectionPublishProblems,
   type CollectionPublishProblem,
   listCollectionContributors,
@@ -37,6 +38,7 @@ import {
   type OverviewView,
 } from "./contributor-register.ts";
 import { DOOR_PAGE_SIZE, ROLL_PAGE_SIZE } from "./roll.ts";
+import type { OptionSalesInput } from "./option-sales.ts";
 import { HISTORY_LIMIT } from "./CollectionHistory.tsx";
 import type { ExpectedView, PayoutAccountView } from "./money-view.ts";
 
@@ -262,15 +264,31 @@ export default async function CollectionDetailPage({
   // there, and that refusal simply means the section is not shown.
   let overview: OverviewView | null = null;
   let contributorPage: { rows: ContributorView[]; total: number } = { rows: [], total: 0 };
+  // Units sold per tier or item, only where payments buy named options. One
+  // grouped read under the same permission (RLS: transaction.view). Its own
+  // failure hides only this breakdown, never the money figures.
+  let optionSales: OptionSalesInput[] | null = null;
+  const sellsOptions = collection.amount_model === "tiers" || collection.amount_model === "items";
   if (hasPermission(access, "transaction.view")) {
     try {
       const caller = await requireCallerContext();
-      const [figures, page] = await Promise.all([
+      const [figures, page, sales] = await Promise.all([
         getCollectionFinancialOverview(caller, collection.id),
         listCollectionContributors(caller, { collectionId: collection.id, limit: CONTRIBUTOR_PAGE_SIZE }),
+        sellsOptions && collection.status !== "draft"
+          ? getCollectionOptionSales(caller, collection.id).catch(() => null)
+          : Promise.resolve(null),
       ]);
       overview = toOverviewView(figures);
       contributorPage = { rows: page.rows.map(toContributorView), total: page.total };
+      optionSales =
+        sales?.map((sale) => ({
+          tierId: sale.tierId,
+          itemId: sale.itemId,
+          unitsSold: sale.unitsSold,
+          paymentCount: sale.paymentCount,
+          amountKobo: sale.amountKobo.toString(),
+        })) ?? null;
     } catch {
       overview = null;
     }
@@ -404,6 +422,7 @@ export default async function CollectionDetailPage({
       })}
       checkInTotals={doorTotals}
       overview={overview}
+      optionSales={optionSales}
       expected={expected}
       payoutAccounts={payoutAccounts}
       payoutAccountsUnderReview={payoutAccountsUnderReview}
