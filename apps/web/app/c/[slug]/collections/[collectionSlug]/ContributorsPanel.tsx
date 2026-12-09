@@ -1,9 +1,8 @@
 "use client";
 
-import { Badge, Banner, Button, Card, CardBody, Dialog } from "@kolekto/ui";
-import { Download, Search, UserCheck } from "lucide-react";
-import { useMemo, useState, useTransition } from "react";
-import { formatDate } from "../../../../../lib/collection-display.ts";
+import { Badge, Banner, Button, buttonClasses, Card, CardBody, Dialog } from "@kolekto/ui";
+import { Download, ExternalLink, Search, UserCheck } from "lucide-react";
+import { type ReactNode, useMemo, useState, useTransition } from "react";
 import {
   contributorDetailAction,
   exportContributorsAction,
@@ -14,8 +13,11 @@ import {
   CONTRIBUTOR_EXPORT_GROUP_ORDER,
   contributorExportFields,
   defaultContributorExportKeys,
-  describeLines,
   nairaText,
+  primaryIdentifier,
+  purchaseSummary,
+  receiptLinks,
+  watDateTime,
   type ContributorExportField,
   type ContributorFieldDef,
   type ContributorView,
@@ -32,10 +34,12 @@ type Filter = "all";
  * The contributor register (design §2.3–2.6).
  *
  * A list of people who have successfully paid — not a transaction log. Failed
- * and pending attempts never reach it. The default row carries only what an
- * organiser reads at a glance: who, how much, what they chose, the first
- * answers, when, and that it succeeded. Everything else is in
- * the details dialog, and contact details only there or in an export the
+ * and pending attempts never reach it. A row carries what an organiser reads
+ * at a glance, shaped by the collection: who, one identifying value (Member
+ * ID, else the first answered question), what they bought and how many (tiers,
+ * tickets, items — absent on a fixed or open amount), the payment reference,
+ * when (WAT), how much and that it succeeded. Everything else is in the
+ * details dialog, and contact details only there or in an export the
  * organiser chose them for.
  *
  * Paged, filtered and searched on the server; this component never holds the
@@ -67,6 +71,8 @@ export function ContributorsPanel({
   const [search, setSearch] = useState("");
   const [message, setMessage] = useState<{ tone: "danger" | "success" | "info"; text: string } | null>(null);
   const [detail, setDetail] = useState<ContributorView | null>(null);
+  // Whether the full row (contact details included, when permitted) has arrived.
+  const [detailState, setDetailState] = useState<"loading" | "ready" | "error">("ready");
   const [exportOpen, setExportOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -95,11 +101,21 @@ export function ContributorsPanel({
 
   function openDetail(row: ContributorView): void {
     setDetail(row);
+    setDetailState("loading");
     startTransition(async () => {
       const result = await contributorDetailAction(slug, collectionSlug, row.id);
-      if (result.row) setDetail(result.row);
+      // Only if this row is still the one open.
+      setDetail((current) => (current && current.id === row.id && result.row ? result.row : current));
+      setDetailState(result.row ? "ready" : "error");
     });
   }
+
+  // What the "what for" column is called on this collection.
+  const shape: RowShape = {
+    purchase: flags.hasOptions || flags.isRecurring,
+    purchaseLabel: flags.isEvent ? "Tickets" : flags.hasOptions ? "Purchase" : "Period",
+    isEvent: flags.isEvent,
+  };
 
   if (counts.contributions === 0) {
     return (
@@ -167,16 +183,20 @@ export function ContributorsPanel({
               {search ? `Nobody matches “${search}”.` : "Nobody here yet."}
             </p>
           ) : (
-            <ul className="divide-y divide-[var(--color-border)]" aria-label="Contributors">
-              {rows.map((row) => (
-                <ContributorRowItem
-                  key={row.id}
-                  row={row}
-                  fields={fields}
-                  onOpen={() => openDetail(row)}
-                />
-              ))}
-            </ul>
+            <>
+              <ContributorHeader shape={shape} />
+              <ul className="divide-y divide-[var(--color-border)]" aria-label="Contributors">
+                {rows.map((row) => (
+                  <ContributorRowItem
+                    key={row.id}
+                    row={row}
+                    fields={fields}
+                    shape={shape}
+                    onOpen={() => openDetail(row)}
+                  />
+                ))}
+              </ul>
+            </>
           )}
         </CardBody>
       </Card>
@@ -196,14 +216,17 @@ export function ContributorsPanel({
         open={detail !== null}
         onClose={() => setDetail(null)}
         title={detail?.name ?? "Contribution"}
-        {...(detail ? { description: `${nairaText(detail.amountKobo)} · ${formatDate(detail.capturedAt)}` } : {})}
+        {...(detail ? { description: `${nairaText(detail.amountKobo)} · ${watDateTime(detail.capturedAt)}` } : {})}
         className="max-w-lg"
       >
         {detail && (
           <ContributorDetail
             row={detail}
             fields={fields}
+            shape={shape}
             canViewContact={permissions.canViewContact}
+            receipt={receiptLinks(slug, collectionSlug, detail.reference)}
+            state={detailState}
           />
         )}
       </Dialog>
@@ -225,43 +248,104 @@ export function ContributorsPanel({
   );
 }
 
+/** Which columns a row has, from the collection's own configuration. */
+interface RowShape {
+  /** Tiers, items or periods: a "what for" column. Absent on a fixed or open amount. */
+  purchase: boolean;
+  purchaseLabel: string;
+  isEvent: boolean;
+}
+
+const ROW_GRID = (shape: RowShape) =>
+  shape.purchase
+    ? "sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(7.5rem,auto)]"
+    : "sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(7.5rem,auto)]";
+
+function ContributorHeader({ shape }: { shape: RowShape }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`hidden gap-4 border-b border-[var(--color-border)] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--color-text-muted)] sm:grid ${ROW_GRID(shape)}`}
+    >
+      <span>Contributor</span>
+      {shape.purchase && <span>{shape.purchaseLabel}</span>}
+      <span>Reference · paid</span>
+      <span className="text-right">Amount</span>
+    </div>
+  );
+}
+
 function ContributorRowItem({
   row,
   fields,
+  shape,
   onOpen,
 }: {
   row: ContributorView;
   fields: ContributorFieldDef[];
+  shape: RowShape;
   onOpen: () => void;
 }) {
-  const options = describeLines(row.lines);
-  // The first two answers, in the organiser's own order — enough to tell
-  // people apart at a glance; the rest are one tap away.
-  const answers = answerEntries(fields, row.answers).filter((entry) => !entry.removed).slice(0, 2);
+  const purchase = purchaseSummary(row.lines, { isEvent: shape.isEvent });
+  const what = [purchase, row.cycleKey ? `Period ${row.cycleKey}` : null].filter(Boolean).join(" · ");
+  const id = primaryIdentifier(fields, row);
 
   return (
-    <li className="flex items-start gap-3 px-3 py-3 sm:px-4">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start justify-between gap-3 text-left">
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-haspopup="dialog"
+        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-3 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] sm:items-center sm:px-4 ${ROW_GRID(shape)}`}
+      >
+        {/* Who, and the one value that tells two people with the same name apart. */}
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-sm font-medium text-[var(--color-text)]">{row.name}</span>
-            {row.isMember && <Badge tone="neutral" icon={<UserCheck aria-hidden="true" />}>Member</Badge>}
-            {row.personPayments > 1 && (
-              <span className="text-xs text-[var(--color-text-muted)]">· paid {row.personPayments} times</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate text-sm font-semibold text-[var(--color-text)]">{row.name}</span>
+            {row.isMember && (
+              <Badge tone="neutral" icon={<UserCheck aria-hidden="true" />}>
+                Member
+              </Badge>
             )}
           </span>
-          {(options || answers.length > 0 || row.cycleKey) && (
+          {id && (
             <span className="truncate text-xs text-[var(--color-text-muted)]">
-              {[options, row.cycleKey, ...answers.map((entry) => `${entry.label}: ${entry.value}`)]
-                .filter(Boolean)
-                .join(" · ")}
+              {id.label}: <span className="font-medium text-[var(--color-text)]">{id.value}</span>
             </span>
           )}
-          <span className="text-xs text-[var(--color-text-faint)]">{formatDate(row.capturedAt)}</span>
+          {row.personPayments > 1 && (
+            <span className="text-xs text-[var(--color-text-faint)]">Paid {row.personPayments} times</span>
+          )}
         </span>
-        <span className="flex shrink-0 flex-col items-end gap-1">
+
+        {/* Amount and status: top right on a phone, last column on a wide screen. */}
+        <span className="col-start-2 row-start-1 flex shrink-0 flex-col items-end gap-1 sm:order-last sm:col-start-auto sm:row-start-auto">
           <span className="text-sm font-semibold tabular-nums text-[var(--color-text)]">{nairaText(row.amountKobo)}</span>
-          <StatusBadge domain="payment" value="successful" />
+          <StatusBadge domain="payment" value="successful" variant="dot" />
+        </span>
+
+        {shape.purchase && (
+          <span className="col-span-2 min-w-0 text-xs text-[var(--color-text)] sm:col-span-1 sm:text-sm">
+            {what ? (
+              <>
+                <span className="sr-only">{shape.purchaseLabel}: </span>
+                {what}
+              </>
+            ) : (
+              <span className="text-[var(--color-text-faint)]">—</span>
+            )}
+          </span>
+        )}
+
+        <span className="col-span-2 flex min-w-0 flex-col gap-0.5 sm:col-span-1">
+          <span className="truncate font-mono text-[11px] text-[var(--color-text-muted)]" title={row.reference}>
+            <span className="sr-only">Reference </span>
+            {row.reference}
+          </span>
+          <span className="text-xs text-[var(--color-text-faint)]">
+            <span className="sr-only">Paid </span>
+            {watDateTime(row.capturedAt)}
+          </span>
         </span>
       </button>
     </li>
@@ -271,82 +355,167 @@ function ContributorRowItem({
 function ContributorDetail({
   row,
   fields,
+  shape,
   canViewContact,
+  receipt,
+  state,
 }: {
   row: ContributorView;
   fields: ContributorFieldDef[];
+  shape: RowShape;
   canViewContact: boolean;
+  receipt: { page: string; pdf: string };
+  /** Whether the full row (with contact details, when permitted) has been fetched. */
+  state: "loading" | "ready" | "error";
 }) {
   const answers = answerEntries(fields, row.answers, { includeEmpty: true });
-  const options = describeLines(row.lines);
+  const id = primaryIdentifier(fields, row);
 
   return (
-    <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto">
-      <dl className="divide-y divide-[var(--color-border)] text-sm">
-        <DetailRow label="Amount" value={nairaText(row.amountKobo)} />
+    <div className="flex max-h-[70vh] flex-col gap-5 overflow-y-auto">
+      <div className="flex items-end justify-between gap-3 rounded-[var(--radius-md)] bg-[var(--color-bg)] p-3">
+        <div>
+          <p className="text-xs text-[var(--color-text-muted)]">Contribution</p>
+          <p className="text-2xl font-semibold tabular-nums text-[var(--color-text)]">{nairaText(row.amountKobo)}</p>
+        </div>
+        <StatusBadge domain="payment" value="successful" />
+      </div>
+
+      <DetailSection title="Payment">
+        <DetailRow label="Date paid" value={watDateTime(row.capturedAt)} />
         {row.totalChargedKobo !== row.amountKobo && (
           <DetailRow label="Paid including fees" value={nairaText(row.totalChargedKobo)} />
         )}
-        <DetailRow label="Date paid" value={new Date(row.capturedAt).toLocaleString()} />
-        {options && <DetailRow label={row.lines.some((line) => line.kind === "item") ? "Items" : "Option"} value={options} />}
-        {row.cycleKey && <DetailRow label="Period" value={row.cycleKey} />}
-        <DetailRow label="Saved member" value={row.isMember ? `Yes${row.memberCode ? ` · ${row.memberCode}` : ""}` : "No (guest)"} />
+        <DetailRow label="Payment reference" value={row.reference} mono />
+        <DetailRow label="Contribution ID" value={row.id} mono />
         {row.personPayments > 1 && (
           <DetailRow
             label="From this person"
             value={`${row.personPayments} payments · ${nairaText(row.personTotalKobo)} in all`}
           />
         )}
-      </dl>
+      </DetailSection>
 
-      {answers.length > 0 && (
-        <section className="flex flex-col gap-1">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Their answers</h3>
-          <dl className="divide-y divide-[var(--color-border)] text-sm">
-            {answers.map((entry) => (
-              <DetailRow
-                key={entry.key}
-                label={entry.removed ? `${entry.label} (question removed)` : entry.label}
-                value={entry.value === "" ? "—" : entry.value}
-              />
-            ))}
-          </dl>
-        </section>
+      {(row.lines.length > 0 || row.cycleKey) && (
+        <DetailSection title={shape.purchaseLabel}>
+          {row.lines.map((line, index) => (
+            <DetailRow
+              key={`${line.name ?? "option"}-${index}`}
+              label={purchaseSummary([line], { isEvent: shape.isEvent }) ?? "Option"}
+              value={nairaText(line.amountKobo)}
+            />
+          ))}
+          {row.cycleKey && <DetailRow label="Period" value={row.cycleKey} />}
+        </DetailSection>
       )}
 
       {row.attendeeNames.length > 0 && (
         <section className="flex flex-col gap-1">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Attendees</h3>
+          <DetailHeading>Attendees</DetailHeading>
           <ul className="text-sm text-[var(--color-text)]">
             {row.attendeeNames.map((name, index) => (
-              <li key={`${name}-${index}`}>{name}</li>
+              <li key={`${name}-${index}`} className="py-1">
+                {name}
+              </li>
             ))}
           </ul>
         </section>
       )}
 
-      <section className="flex flex-col gap-1">
-        <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Payment</h3>
-        <dl className="divide-y divide-[var(--color-border)] text-sm">
-          <DetailRow label="Reference" value={row.reference} mono />
-          {canViewContact && row.email && <DetailRow label="Email" value={row.email} />}
-          {canViewContact && row.phone && <DetailRow label="Phone" value={row.phone} />}
-        </dl>
-      </section>
+      {/* What the organiser asked: never mixed with contact details or what was bought. */}
+      {(answers.length > 0 || row.isMember) && (
+        <DetailSection title="Identification and answers">
+          <DetailRow label="Saved member" value={row.isMember ? "Yes" : "No (guest)"} />
+          {row.memberCode && <DetailRow label="Member ID" value={row.memberCode} />}
+          {answers.map((entry) => (
+            <DetailRow
+              key={entry.key}
+              label={entry.removed ? `${entry.label} (question removed)` : entry.label}
+              value={entry.value === "" ? "—" : entry.value}
+              strong={!row.memberCode && id?.label === entry.label && id.value === entry.value}
+            />
+          ))}
+        </DetailSection>
+      )}
 
-      <p className="border-t border-[var(--color-border)] pt-3 text-xs text-[var(--color-text-muted)]">
-        Successful: confirmed by the payment provider and recorded by Kolekto. Fees and when the money can be withdrawn
-        are in the Activity tab.
+      {/* The payment's contact details, as entered at checkout. */}
+      <DetailSection title="Contact">
+        {!canViewContact ? (
+          <p className="py-2 text-sm text-[var(--color-text-muted)]">
+            Contact details are visible to officers with the contact permission.
+          </p>
+        ) : state === "loading" ? (
+          <p className="py-2 text-sm text-[var(--color-text-muted)]">Loading…</p>
+        ) : state === "error" ? (
+          <p className="py-2 text-sm text-[var(--color-danger)]" role="alert">
+            Contact details could not be loaded. Close this and open it again.
+          </p>
+        ) : (
+          <>
+            <DetailRow label="Email" value={row.email ?? "—"} />
+            <DetailRow label="Phone" value={row.phone ?? "—"} />
+          </>
+        )}
+      </DetailSection>
+
+      <div className="flex flex-wrap gap-2 border-t border-[var(--color-border)] pt-3">
+        <a
+          href={receipt.page}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={buttonClasses({ variant: "secondary", size: "sm" })}
+        >
+          <ExternalLink className="h-4 w-4" aria-hidden="true" /> View receipt
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+        <a href={receipt.pdf} className={buttonClasses({ variant: "ghost", size: "sm" })}>
+          <Download className="h-4 w-4" aria-hidden="true" /> Receipt PDF
+        </a>
+      </div>
+      <p className="text-xs text-[var(--color-text-muted)]">
+        Received: confirmed by the payment provider and recorded by Kolekto. The payment reference is also the
+        reference the payment provider holds. Fees and when the money can be withdrawn are under Activity → Payments.
       </p>
     </div>
   );
 }
 
-function DetailRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+function DetailHeading({ children }: { children: ReactNode }) {
+  return <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{children}</h3>;
+}
+
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1">
+      <DetailHeading>{title}</DetailHeading>
+      <dl className="divide-y divide-[var(--color-border)] text-sm">{children}</dl>
+    </section>
+  );
+}
+
+function DetailRow({
+  label,
+  value,
+  mono = false,
+  strong = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  strong?: boolean;
+}) {
   return (
     <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-2">
       <dt className="text-[var(--color-text-muted)]">{label}</dt>
-      <dd className={mono ? "break-all font-mono text-xs text-[var(--color-text)]" : "text-right text-[var(--color-text)]"}>{value}</dd>
+      <dd
+        className={
+          mono
+            ? "break-all font-mono text-xs text-[var(--color-text)]"
+            : `text-right text-[var(--color-text)] ${strong ? "font-semibold" : ""}`
+        }
+      >
+        {value}
+      </dd>
     </div>
   );
 }

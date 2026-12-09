@@ -1,5 +1,4 @@
 import { BalanceTile, Banner, CountDots, Money, VaultCard } from "@kolekto/ui";
-import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatDistanceToNow } from "../../../../../lib/format.ts";
 import { nairaText, type OverviewView } from "./contributor-register.ts";
@@ -18,9 +17,10 @@ import type { ExpectedView } from "./money-view.ts";
  *
  * They are NOT four slices of one total: Total raised is gross, the balances
  * are net of fees, and money on hold or being withdrawn sits in neither
- * balance. "How these figures fit together" shows the bridge, every line from
- * the database. This component formats kobo strings and does no arithmetic on
- * money, so the screen cannot disagree with the record.
+ * balance. Those two amounts are shown on their own line, only when non-zero,
+ * so no money goes unaccounted for on screen. This component formats kobo
+ * strings and does no arithmetic on money, so the screen cannot disagree with
+ * the record.
  */
 export function FinancialOverview({
   overview,
@@ -68,7 +68,10 @@ export function FinancialOverview({
           hint={
             overview.contributionCount === 0
               ? "No successful payments yet"
-              : `${overview.contributionCount.toLocaleString()} successful ${overview.contributionCount === 1 ? "payment" : "payments"}, before fees`
+              : `${overview.contributionCount.toLocaleString()} successful ${overview.contributionCount === 1 ? "payment" : "payments"}, before fees${
+                  // The people figures below replace the Fees stat on an expected list, so the fees are named here.
+                  expected && overview.feesDeductedKobo !== "0" ? ` · ${nairaText(overview.feesDeductedKobo)} fees deducted` : ""
+                }`
           }
           footer={
             progress !== null && target ? (
@@ -126,6 +129,26 @@ export function FinancialOverview({
                 className="k-rise"
               />
             </div>
+            {(hasAmount(overview.withdrawingKobo) || hasAmount(overview.onHoldKobo)) && (
+              // Credited money that is in neither balance above. Values from the database, not derived here.
+              <div className="flex flex-col gap-1 rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] px-4 py-2.5 text-xs text-[var(--color-text-muted)]">
+                <dl className="flex flex-wrap gap-x-5 gap-y-1">
+                  {hasAmount(overview.withdrawingKobo) && (
+                    <div className="flex gap-1.5">
+                      <dt>Being withdrawn</dt>
+                      <dd className="font-semibold tabular-nums text-[var(--color-text)]">{nairaText(overview.withdrawingKobo ?? "0")}</dd>
+                    </div>
+                  )}
+                  {hasAmount(overview.onHoldKobo) && (
+                    <div className="flex gap-1.5">
+                      <dt>On hold</dt>
+                      <dd className="font-semibold tabular-nums text-[var(--color-text)]">{nairaText(overview.onHoldKobo ?? "0")}</dd>
+                    </div>
+                  )}
+                </dl>
+                <p>Credited to the collection, but in neither balance above.</p>
+              </div>
+            )}
           </div>
         ) : (
           <p className="rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] px-4 py-3 text-xs text-[var(--color-text-muted)]">
@@ -184,42 +207,6 @@ export function FinancialOverview({
         </dl>
       </div>
 
-      {balances && (
-        <details className="group rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-[var(--radius-xl)] px-5 py-4 text-sm font-bold text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] [&::-webkit-details-marker]:hidden">
-            How these figures fit together
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-text-muted)]">
-              <span className="group-open:hidden">Show</span>
-              <span className="hidden group-open:inline">Hide</span>
-              <ChevronDown className="h-4 w-4 transition-transform duration-[var(--duration-fast)] group-open:rotate-180" aria-hidden="true" />
-            </span>
-          </summary>
-          <div className="flex flex-col gap-3 px-5 pb-5">
-            <dl className="flex flex-col rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] px-4 py-2 text-sm">
-              <Bridge label="Total raised (what contributors paid towards the collection)" value={overview.totalRaisedKobo} />
-              <Bridge label="Fees deducted" value={overview.feesDeductedKobo} sign="−" />
-              <Bridge label="Credited to the collection" value={overview.netRaisedKobo} total />
-            </dl>
-            <p className="text-xs text-[var(--color-text-muted)]">The credited money is in one of these places:</p>
-            <dl className="flex flex-col rounded-[var(--radius-lg)] bg-[var(--color-surface-sunken)] px-4 py-2 text-sm">
-              <Bridge label="Pending balance" value={overview.pendingKobo ?? "0"} />
-              <Bridge label="Available balance" value={overview.availableKobo ?? "0"} />
-              {overview.withdrawingKobo && overview.withdrawingKobo !== "0" && (
-                <Bridge label="Being withdrawn" value={overview.withdrawingKobo} />
-              )}
-              {overview.onHoldKobo && overview.onHoldKobo !== "0" && <Bridge label="On hold" value={overview.onHoldKobo} />}
-              <Bridge label="Total withdrawn" value={overview.withdrawnKobo ?? "0"} />
-            </dl>
-            <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-              A payment counts in Total raised the moment the payment provider confirms it. Its amount after fees waits
-              in the Pending balance until it has settled and the provider has released the funds, then Kolekto
-              moves it to your Available balance automatically. When the contributor pays the fees, nothing is deducted
-              from the collection; each payment&apos;s fees are shown in Activity.
-            </p>
-          </div>
-        </details>
-      )}
-
       {overview.underReviewCount > 0 && (
         <Banner tone="info">
           {overview.underReviewCount === 1 ? "One payment is" : `${overview.underReviewCount} payments are`} being checked by
@@ -256,16 +243,7 @@ function Stat({
   );
 }
 
-function Bridge({ label, value, sign, total = false }: { label: string; value: string; sign?: string; total?: boolean }) {
-  return (
-    <div
-      className={`flex justify-between gap-4 py-2 ${total ? "mt-1 border-t-2 border-[var(--color-border-strong)] font-bold" : "border-b border-dashed border-[var(--color-border)] last:border-b-0"}`}
-    >
-      <dt className={total ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}>{label}</dt>
-      <dd className="shrink-0 tabular-nums text-[var(--color-text)]">
-        {sign && value !== "0" ? `${sign} ` : ""}
-        {nairaText(value)}
-      </dd>
-    </div>
-  );
+/** A balance worth its own line: present and not zero. A string comparison, not arithmetic. */
+function hasAmount(value: string | null): boolean {
+  return value !== null && value !== "0";
 }

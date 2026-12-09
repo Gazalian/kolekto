@@ -124,6 +124,72 @@ export function describeLines(lines: readonly Pick<ContributionLine, "name" | "q
     .join(" · ");
 }
 
+/**
+ * What one payment bought, worded for the collection it belongs to:
+ *
+ *   tiers on an event   "VIP · 2 tickets"
+ *   tiers otherwise     "Premium Package · 3 units"
+ *   items               "Jersey × 2, Cap"
+ *
+ * Null for a fixed or open amount, which has no lines: there is no stored
+ * quantity to show, and none is invented.
+ */
+export function purchaseSummary(
+  lines: readonly Pick<ContributionLine, "kind" | "name" | "quantity">[],
+  { isEvent }: { isEvent: boolean },
+): string | null {
+  if (lines.length === 0) return null;
+  return lines
+    .map((line) => {
+      const name = line.name ?? "Option";
+      if (line.kind === "item") return line.quantity > 1 ? `${name} × ${line.quantity}` : name;
+      const noun = isEvent ? "ticket" : "unit";
+      return `${name} · ${line.quantity} ${noun}${line.quantity === 1 ? "" : "s"}`;
+    })
+    .join(", ");
+}
+
+/**
+ * The one identifying value a row shows beside the name. A saved member's
+ * Member ID when there is one; otherwise the answer to the organiser's first
+ * answered question, in their own order (there is no "identifier" flag on a
+ * question, so the organiser's ordering decides). Every other answer is in
+ * the details. Null when there is nothing to show.
+ */
+export function primaryIdentifier(
+  fields: readonly ContributorFieldDef[],
+  row: Pick<ContributorView, "memberCode" | "answers">,
+): { label: string; value: string } | null {
+  if (row.memberCode) return { label: "Member ID", value: row.memberCode };
+  const first = answerEntries(fields, row.answers).find((entry) => !entry.removed);
+  return first ? { label: first.label, value: first.value } : null;
+}
+
+const WAT_DATE_TIME = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Africa/Lagos",
+});
+
+/** "9 Dec 2026, 14:05 WAT" — the same clock for every organiser, wherever their browser is. */
+export function watDateTime(iso: string): string {
+  return `${WAT_DATE_TIME.format(new Date(iso))} WAT`;
+}
+
+/**
+ * The payer's own receipt page and its PDF, by payment reference. The same
+ * paths as `receiptPdfPath` in lib/payments/receipt.ts, which is server-only.
+ * The receipt masks the email and never shows the phone.
+ */
+export function receiptLinks(communitySlug: string, collectionSlug: string, reference: string): { page: string; pdf: string } {
+  const base = `/${encodeURIComponent(communitySlug)}/${encodeURIComponent(collectionSlug)}/payment/receipt`;
+  const query = `?reference=${encodeURIComponent(reference)}`;
+  return { page: `${base}${query}`, pdf: `${base}/pdf${query}` };
+}
+
 export interface AnswerEntry {
   key: string;
   label: string;

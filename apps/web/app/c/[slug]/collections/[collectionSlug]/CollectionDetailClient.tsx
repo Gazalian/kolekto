@@ -13,7 +13,7 @@ import type {
   MemberGroup,
   Obligation,
 } from "@kolekto/db";
-import { BalanceArt, balanceTone, Badge, Banner, Button, buttonClasses, Card, CardBody, Dialog, Eyebrow } from "@kolekto/ui";
+import { BalanceArt, balanceTone, Badge, Banner, Button, buttonClasses, Card, CardBody, Dialog, Eyebrow, Tabs, tabPanelProps } from "@kolekto/ui";
 import { Eye, Settings } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
@@ -29,7 +29,6 @@ import {
   STATUS_TONE,
   type CollectionStatus,
 } from "../../../../../lib/collection-display.ts";
-import { formatDistanceToNow } from "../../../../../lib/format.ts";
 import {
   previewPublishRecipientsAction,
   publishCollectionAction,
@@ -48,7 +47,6 @@ import { SettingsPanel } from "./SettingsPanel.tsx";
 import { FinancialOverview } from "./FinancialOverview.tsx";
 import { ContributorsPanel } from "./ContributorsPanel.tsx";
 import {
-  LedgerActivity,
   useCollectionMoney,
   WithdrawalsList,
   WithdrawDialog,
@@ -56,6 +54,7 @@ import {
   watText,
 } from "./MoneyPanel.tsx";
 import { PaymentActivity, RecentActivity } from "./PaymentActivity.tsx";
+import { CollectionHistory } from "./CollectionHistory.tsx";
 import { ShareCollectionButton } from "./ShareCollection.tsx";
 import { RemindersPanel } from "./RemindersPanel.tsx";
 import { RecurringPeriodsPanel } from "./RecurringPeriodsPanel.tsx";
@@ -237,10 +236,11 @@ export function CollectionDetailClient({
   /**
    * Three sections and a Settings screen. Overview is the dashboard (the four
    * money figures, withdraw, who has paid, recent payments by name); People is
-   * who has paid, reminders, the list, check-in and exports; Activity is every
-   * payment and withdrawal with its fees. Share and Settings live in the
-   * header. There is no settlement or acknowledgement screen: a verified
-   * payment is successful at once, and T+1 availability is automatic.
+   * who has paid, reminders, the list, check-in and exports; Activity is three
+   * views — Payments, Withdrawals and Collection history — one kind of record
+   * each. Share and Settings live in the header. There is no settlement or
+   * acknowledgement screen: a verified payment is successful at once, and T+1
+   * availability is automatic.
    */
   const tabs = [
     { key: "overview", label: "Overview" },
@@ -257,8 +257,9 @@ export function CollectionDetailClient({
     ...(periodsView ? [{ key: "periods", label: "Periods" }] : []),
     // Who has paid, who has not, and reminding them — a managed member list only.
     ...(remindable ? [{ key: "status", label: "Who has paid" }] : []),
-    // Every successful payment, for every type of collection.
-    ...(overview ? [{ key: "payments", label: "Payments" }] : []),
+    // Every successful payment, for every type of collection: the register.
+    // Not "Payments", which is the Activity view with fees and failed attempts.
+    ...(overview ? [{ key: "payments", label: "Contributions" }] : []),
     ...(isManaged ? [{ key: "roll", label: `Manage ${rollLabel.toLowerCase()}` }] : []),
     ...(isEvent ? [{ key: "checkin", label: "Check-in" }] : []),
     { key: "export", label: "Export" },
@@ -292,6 +293,18 @@ export function CollectionDetailClient({
         })
       : null;
   const activeWithdrawals = (money?.withdrawals ?? []).filter((w) => ["requested", "approved", "processing"].includes(w.status));
+
+  // The Activity section's views. Payments and Withdrawals need the payment
+  // permission and a published collection (withdrawals also balance.view);
+  // the collection's own history is always there.
+  const showPayments = Boolean(overview) && collection.status !== "draft";
+  const activityViews = [
+    ...(showPayments ? [{ id: "payments" as const, label: "Payments" }] : []),
+    ...(showMoney ? [{ id: "withdrawals" as const, label: "Withdrawals" }] : []),
+    { id: "history" as const, label: "Collection history" },
+  ];
+  type ActivityView = (typeof activityViews)[number]["id"];
+  const [activityView, setActivityView] = useState<ActivityView>(activityViews[0]!.id);
   const [pendingTarget, setPendingTarget] = useState<CollectionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -623,7 +636,14 @@ export function CollectionDetailClient({
           {overview && status !== "draft" && (
             <Card>
               <CardBody>
-                <RecentActivity slug={slug} collectionSlug={collection.slug} onSeeAll={() => setTab("activity")} />
+                <RecentActivity
+                  slug={slug}
+                  collectionSlug={collection.slug}
+                  onSeeAll={() => {
+                    setActivityView(activityViews[0]!.id);
+                    setTab("activity");
+                  }}
+                />
               </CardBody>
             </Card>
           )}
@@ -910,8 +930,8 @@ export function CollectionDetailClient({
             <div className="flex flex-col gap-2">
               {overview && (
                 <p className="text-xs text-[var(--color-text-muted)]">
-                  This exports who is expected to pay. To export the payments received, open Payments and use its Export
-                  button.
+                  This exports who is expected to pay. To export the payments received, open Contributions and use its
+                  Export button.
                 </p>
               )}
               <ExportPanel
@@ -932,70 +952,62 @@ export function CollectionDetailClient({
       )}
 
       {tab === "activity" && (
-        <div className="flex flex-col gap-4">
-          {overview && status !== "draft" ? (
+        <section aria-labelledby="activity-heading" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 id="activity-heading" className="text-base font-bold text-[var(--color-text)]">
+              Activity
+            </h2>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              {showPayments
+                ? "Payments with their fees, withdrawals with their status, and every change made to this collection. Open a row for its details."
+                : status === "draft"
+                  ? "Payments and withdrawals appear here once the collection is published. Changes made to it are below."
+                  : "You do not have permission to see payments on this collection. Changes made to it are below."}
+            </p>
+          </div>
+
+          {/* The one place a failed figure check is reported, now the ledger is not shown here. */}
+          {money && money.reconciliationFailures.length > 0 && (
+            <Banner tone="info">
+              Kolekto is checking this collection&apos;s figures ({money.reconciliationFailures.join(", ")}). Nothing you
+              need to do.
+            </Banner>
+          )}
+
+          <Tabs
+            items={activityViews}
+            value={activityView}
+            onChange={setActivityView}
+            label="Activity views"
+            idPrefix="activity"
+          />
+
+          <div {...tabPanelProps("activity", activityView)} className="focus-visible:outline-none">
             <Card>
               <CardBody className="flex flex-col gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--color-text)]">Payments and withdrawals</h2>
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Who paid, how much, and the fees. Open a row for its full breakdown and reference.
-                  </p>
-                </div>
-                <PaymentActivity slug={slug} collectionSlug={collection.slug} showWithdrawals={showMoney} />
+                {activityView === "payments" && showPayments && (
+                  <PaymentActivity key="payments" slug={slug} collectionSlug={collection.slug} view="payments" />
+                )}
+                {activityView === "withdrawals" && showMoney && (
+                  <>
+                    {activeWithdrawals.length > 0 && (
+                      <p className="rounded-[var(--radius-md)] bg-[var(--color-surface-sunken)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+                        {activeWithdrawals.length === 1 ? "One withdrawal is" : `${activeWithdrawals.length} withdrawals are`} in
+                        progress. Any approval or code {activeWithdrawals.length === 1 ? "it needs" : "they need"} is on{" "}
+                        <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => setTab("overview")}>
+                          the Overview
+                        </button>
+                        .
+                      </p>
+                    )}
+                    <PaymentActivity key="withdrawals" slug={slug} collectionSlug={collection.slug} view="withdrawals" />
+                  </>
+                )}
+                {activityView === "history" && <CollectionHistory entries={activity} />}
               </CardBody>
             </Card>
-          ) : (
-            <p className="text-sm text-[var(--color-text-muted)]">
-              {status === "draft" ? "Payments appear here once the collection is published." : "You do not have permission to see payments on this collection."}
-            </p>
-          )}
-
-          {showMoney && (
-            <details className="group rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-[var(--color-text)] [&::-webkit-details-marker]:hidden">
-                Balance ledger
-                <span className="text-xs text-[var(--color-text-muted)] group-open:hidden">For accountants · show</span>
-                <span className="hidden text-xs text-[var(--color-text-muted)] group-open:inline">Hide</span>
-              </summary>
-              <div className="flex flex-col gap-3 border-t border-[var(--color-border)] p-4">
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Every movement between your balances, newest first. A successful payment lands in the pending balance
-                  and Kolekto moves it to the available balance automatically once it settles.
-                  {money && (money.reconciliationFailures.length === 0
-                    ? " ✓ Every figure traces to the ledger."
-                    : ` Kolekto is checking this collection's figures (${money.reconciliationFailures.join(", ")}).`)}
-                </p>
-                <LedgerActivity slug={slug} collectionSlug={collection.slug} />
-              </div>
-            </details>
-          )}
-
-          <details className="group rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-[var(--color-text)] [&::-webkit-details-marker]:hidden">
-              Collection history
-              <span className="text-xs text-[var(--color-text-muted)] group-open:hidden">Show</span>
-              <span className="hidden text-xs text-[var(--color-text-muted)] group-open:inline">Hide</span>
-            </summary>
-            <div className="border-t border-[var(--color-border)] p-4">
-              {activity.length === 0 ? (
-                <p className="text-sm text-[var(--color-text-muted)]">Nothing has happened to this collection yet.</p>
-              ) : (
-                <ul className="flex flex-col gap-3">
-                  {activity.map((entry) => (
-                    <li key={entry.id} className="flex flex-wrap justify-between gap-2 text-sm">
-                      <span className="text-[var(--color-text)]">
-                        {entry.action.replace("collection.", "").replace(/_/g, " ")} — {entry.actor_name_snapshot}
-                        {entry.reason && <span className="block text-xs text-[var(--color-text-muted)]">{entry.reason}</span>}
-                      </span>
-                      <span className="text-xs text-[var(--color-text-muted)]">{formatDistanceToNow(entry.created_at)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </details>
-        </div>
+          </div>
+        </section>
       )}
       </>
       )}
