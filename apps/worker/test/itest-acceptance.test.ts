@@ -59,9 +59,10 @@ describe("acceptance guard — the narrow set_config exception", () => {
   });
 
   // Four since 20261207100100: the second-approver change case acts as several officers.
-  it("the real processor integration file passes: its four calls are the allowed form", () => {
+  // Five since 20261212100000: the ownership hand-over case acts as owner and successor.
+  it("the real processor integration file passes: its five calls are the allowed form", () => {
     const source = readFileSync(path.join(TEST_ROOT, "integration", "notification-processor.integration.test.ts"), "utf8");
-    assert.equal([...source.matchAll(new RegExp(`\\b${SC}\\s*\\(`, "g"))].length, 4, "the file still contains its four set_config calls");
+    assert.equal([...source.matchAll(new RegExp(`\\b${SC}\\s*\\(`, "g"))].length, 5, "the file still contains its five set_config calls");
     assert.deepEqual(findAcceptanceViolations(source), []);
   });
 

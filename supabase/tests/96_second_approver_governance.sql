@@ -23,19 +23,23 @@
 --     ownership cannot be approved
 --   · request and contact rows are never deleted and their facts never change
 --   · grants: anon executes nothing here; clients read neither table
+--   · 20261212100200: no current owner is ever the second approver — the
+--     co-owner is refused when designated or proposed; an admin sits instead
 -- ─────────────────────────────────────────────────────────────────────────────
 
 begin;
 set local search_path to extensions, public, app, pg_catalog;
-select plan(53);
+select plan(54);
 
 -- 1 Amina (owner, President) · 2 Bola (owner, Vice President) · 3 Chidi
 -- (admin, General Secretary) · 4 Dayo (admin, Financial Secretary) · 5 Efe
 -- (treasurer) · 6 Femi (no officer term) · 7 Gbenga (owner of another community)
+-- · 8 Halima (admin, Internal Auditor; the first second approver — since
+-- 20261212100200 an owner cannot be)
 insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at)
 select ('a9610000-0000-4000-8000-00000000000' || n)::uuid, '00000000-0000-0000-0000-000000000000',
        'authenticated', 'authenticated', 'g' || n || '@gov96.example.test', now()
-from generate_series(1, 7) n;
+from generate_series(1, 8) n;
 insert into public.users (id, full_name, email) values
   ('a9610000-0000-4000-8000-000000000001', 'Amina Owner',     'g1@gov96.example.test'),
   ('a9610000-0000-4000-8000-000000000002', 'Bola CoOwner',    'g2@gov96.example.test'),
@@ -43,7 +47,8 @@ insert into public.users (id, full_name, email) values
   ('a9610000-0000-4000-8000-000000000004', 'Dayo Admin',      'g4@gov96.example.test'),
   ('a9610000-0000-4000-8000-000000000005', 'Efe Treasurer',   'g5@gov96.example.test'),
   ('a9610000-0000-4000-8000-000000000006', 'Femi Member',     'g6@gov96.example.test'),
-  ('a9610000-0000-4000-8000-000000000007', 'Gbenga Elsewhere','g7@gov96.example.test')
+  ('a9610000-0000-4000-8000-000000000007', 'Gbenga Elsewhere','g7@gov96.example.test'),
+  ('a9610000-0000-4000-8000-000000000008', 'Halima Admin',    'g8@gov96.example.test')
 on conflict (id) do update set full_name = excluded.full_name;
 
 insert into public.communities (id, slug, name, type, is_personal, created_by) values
@@ -55,6 +60,7 @@ insert into public.officer_terms (community_id, user_id, role, title, actor_name
   ('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000003', 'admin',     'General Secretary',   'Chidi Admin',   'invited'),
   ('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', 'admin',     'Financial Secretary', 'Dayo Admin',    'invited'),
   ('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000005', 'treasurer', null,                  'Efe Treasurer', 'invited'),
+  ('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000008', 'admin',     'Internal Auditor',    'Halima Admin',  'invited'),
   ('a9620000-0000-4000-8000-00000000000b', 'a9610000-0000-4000-8000-000000000007', 'owner',     null,                  'Gbenga',        'created');
 
 create temp table tmp_ledger_before on commit drop as
@@ -92,7 +98,7 @@ select throws_ok($$ select app.set_governance_contact('a9620000-0000-4000-8000-0
 select pg_temp.as_user(1);
 select throws_like($$ select app.set_governance_contact('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000006') $$,
   'GOVERNANCE_CONTACT_NOT_ELIGIBLE%', 'a person with no officer term cannot be the contact');
-select throws_like($$ select app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000002', true) $$,
+select throws_like($$ select app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000008', true) $$,
   'GOVERNANCE_CONTACT_REQUIRED%', 'no second approver before a notification contact');
 select lives_ok($$ select app.set_governance_contact('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000005') $$,
   'the owner designates the treasurer');
@@ -114,8 +120,10 @@ select is(pg_temp.audits('governance_contact.designated'), 2, 'each contact chan
 
 set local role authenticated;
 select pg_temp.as_user(1);
-select is(app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000002', true), true,
-  'the owner designates the co-owner as second approver');
+select throws_like($$ select app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000002', true) $$,
+  'WITHDRAWAL_APPROVER_OWNER%', 'the co-owner cannot be designated second approver (20261212100200)');
+select is(app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000008', true), true,
+  'the owner designates an admin as second approver');
 select throws_like($$ select app.set_withdrawal_approver('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', true) $$,
   'WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL%', 'a second approver cannot be added');
 reset role;
@@ -126,19 +134,18 @@ select is(pg_temp.queued('withdrawal_approver.designated'), 1, 'the first design
 select is((select message -> 'after_state' ->> 'notify_user_id' || '|' || (message -> 'after_state' ->> 'new_name') || '|' || (message -> 'after_state' ->> 'new_office')
            from pgmq.q_notification_events
            where message ->> 'action' = 'withdrawal_approver.designated' and message ->> 'community_id' = 'a9620000-0000-4000-8000-00000000000a'),
-  'a9610000-0000-4000-8000-000000000003|Bola CoOwner|Vice President', 'addressed to the contact, naming the approver and their office');
+  'a9610000-0000-4000-8000-000000000003|Halima Admin|Internal Auditor', 'addressed to the contact, naming the approver and their office');
 
 
 -- ── Requesting a replacement ────────────────────────────────────────────────
 
 set local role authenticated;
 select pg_temp.as_user(3);
-select throws_ok($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', 'Bola is travelling for months') $$,
+select throws_ok($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', 'Halima is travelling for months') $$,
   '42501', null, 'an admin cannot request a replacement');
-select pg_temp.as_user(2);
-select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', 'I would like to hand this over') $$,
-  'WITHDRAWAL_APPROVER_SELF_REPLACE%', 'the sitting approver (an owner) cannot request their own replacement');
 select pg_temp.as_user(1);
+select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000002', 'I would like to hand this over') $$,
+  'WITHDRAWAL_APPROVER_OWNER%', 'the co-owner cannot be proposed (20261212100200; the sitting-approver self-replace rule is in 104)');
 select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000004', 'because') $$,
   'REASON_REQUIRED%', 'a reason is required');
 select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000005', 'The treasurer handles money anyway') $$,
@@ -146,12 +153,12 @@ select throws_like($$ select app.request_withdrawal_approver_change('a9620000-00
 select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000007', 'An outside owner would be neutral') $$,
   'WITHDRAWAL_APPROVER_NOT_ELIGIBLE%', 'another community''s officer cannot be proposed');
 insert into tmp_r select 'r1', app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a',
-  'a9610000-0000-4000-8000-000000000004', 'Bola is travelling for six months');
+  'a9610000-0000-4000-8000-000000000004', 'Halima is travelling for six months');
 select throws_like($$ select app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a', 'a9610000-0000-4000-8000-000000000003', 'Another idea while one is pending') $$,
   'CHANGE_PENDING%', 'one pending request at a time');
 select is((select current_name || ' — ' || current_office || ' → ' || proposed_name || ' — ' || proposed_office
            from app.withdrawal_approver_change_requests('a9620000-0000-4000-8000-00000000000a') where request_id = (select id from tmp_r where label = 'r1')),
-  'Bola CoOwner — Vice President → Dayo Admin — Financial Secretary', 'the request names both people with their offices');
+  'Halima Admin — Internal Auditor → Dayo Admin — Financial Secretary', 'the request names both people with their offices');
 select is((select requested_by_me || ':' || can_decide || ':' || can_cancel
            from app.withdrawal_approver_change_requests('a9620000-0000-4000-8000-00000000000a') where request_id = (select id from tmp_r where label = 'r1')),
   'true:false:true', 'the requester sees it as theirs: may cancel, may not decide');
@@ -159,7 +166,7 @@ select pg_temp.as_user(4);
 select is((select can_decide from app.withdrawal_approver_change_requests('a9620000-0000-4000-8000-00000000000a') where request_id = (select id from tmp_r where label = 'r1')),
   false, 'the proposed approver is not offered the decision');
 reset role;
-select is(pg_temp.active_approver(), 'Bola CoOwner', 'a request alone changes nothing');
+select is(pg_temp.active_approver(), 'Halima Admin', 'a request alone changes nothing');
 set local role authenticated;
 
 
@@ -178,22 +185,22 @@ select pg_temp.as_user(7);
 select throws_ok(format($$ select app.decide_withdrawal_approver_change(%L, true) $$, (select id from tmp_r where label = 'r1')),
   '42501', null, 'another community''s owner cannot decide');
 select pg_temp.as_user(3);
-select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r1'), false, 'Bola can still approve remotely'), 'rejected',
+select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r1'), false, 'Halima can still approve remotely'), 'rejected',
   'a different admin rejects it');
 reset role;
-select is(pg_temp.active_approver(), 'Bola CoOwner', 'a rejection changes nothing');
+select is(pg_temp.active_approver(), 'Halima Admin', 'a rejection changes nothing');
 set local role authenticated;
 
 select pg_temp.as_user(1);
 insert into tmp_r select 'r2', app.request_withdrawal_approver_change('a9620000-0000-4000-8000-00000000000a',
-  'a9610000-0000-4000-8000-000000000004', 'Bola has resigned from the committee');
-select pg_temp.as_user(2);
+  'a9610000-0000-4000-8000-000000000004', 'Halima has resigned from the committee');
+select pg_temp.as_user(8);
 select is(app.decide_withdrawal_approver_change((select id from tmp_r where label = 'r2'), true), 'approved',
   'the sitting approver may approve their own replacement (independent of the requester)');
 reset role;
 select is(pg_temp.active_approver(), 'Dayo Admin', 'the new approver is in place, alone');
-select is((select (ended_by = 'a9610000-0000-4000-8000-000000000002')::text from public.community_withdrawal_approvers
-           where community_id = 'a9620000-0000-4000-8000-00000000000a' and user_id = 'a9610000-0000-4000-8000-000000000002'),
+select is((select (ended_by = 'a9610000-0000-4000-8000-000000000008')::text from public.community_withdrawal_approvers
+           where community_id = 'a9620000-0000-4000-8000-00000000000a' and user_id = 'a9610000-0000-4000-8000-000000000008'),
   'true', 'the previous designation is ended by whoever approved, and kept');
 select is((select status || ':' || (new_designation_id is not null) || ':' || (notified_user_id = 'a9610000-0000-4000-8000-000000000003')
            from public.withdrawal_approver_change_requests where id = (select id from tmp_r where label = 'r2')),
@@ -202,7 +209,7 @@ select is((select concat_ws('|', after_state ->> 'previous_name', after_state ->
                             after_state ->> 'new_office', after_state ->> 'requested_by_name', after_state ->> 'approved_by_name',
                             (after_state ? 'change_reason')::text, after_state ->> 'notify_user_id', (after_state ? 'changed_at')::text, reason)
            from public.audit_logs where community_id = 'a9620000-0000-4000-8000-00000000000a' and action = 'withdrawal_approver.change_approved'),
-  'Bola CoOwner|Vice President|Dayo Admin|Financial Secretary|Amina Owner|Bola CoOwner|false|a9610000-0000-4000-8000-000000000003|true|Bola has resigned from the committee',
+  'Halima Admin|Internal Auditor|Dayo Admin|Financial Secretary|Amina Owner|Halima Admin|false|a9610000-0000-4000-8000-000000000003|true|Halima has resigned from the committee',
   'the approval is audited once with both people, offices, who asked, who approved, when, why (the reason column, never after_state, which reaches the queue) and whom to tell');
 
 set local role authenticated;

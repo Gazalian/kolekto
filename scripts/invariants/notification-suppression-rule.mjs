@@ -36,6 +36,9 @@ const DOMAIN_FUNCTIONS = [
   // 20261209100000: the three that change an official's own access (officer.access_changed,
   // officer.grant_permission, officer.revoke_permission are watched).
   "set_official_access", "grant_officer_permission", "revoke_officer_permission",
+  // 20261212100000: an ownership hand-over offered / completed (watched:
+  // ownership.succession_requested, ownership.transferred, officer_term.end).
+  "nominate_ownership_successor", "respond_ownership_succession",
   // M13.3: host-facing publish. Writes `collection.publish` when p_notify=true
   // (watched) and `collection.publish_silent` when false (NOT watched). A
   // maintenance script that calls it with p_notify defaulted still ends up

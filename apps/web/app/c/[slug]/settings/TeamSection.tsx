@@ -1,6 +1,6 @@
 "use client";
 
-import type { CommunityOfficial, OfficerInvitation } from "@kolekto/db";
+import type { CommunityOfficial, OfficerInvitation, OwnershipSuccessorCandidate, PendingOwnershipSuccession } from "@kolekto/db";
 import { Badge, Banner, Button, CheckboxField, Dialog, TextField } from "@kolekto/ui";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
@@ -13,6 +13,8 @@ import {
   revokeOfficerInvitationAction,
   setOfficialAccessAction,
 } from "./actions.ts";
+import { SuccessionBanner, SuccessionDialog } from "./OwnershipSuccession.tsx";
+import type { ResignMode } from "./succession-view.ts";
 
 /**
  * Settings → Team (20261208100100). Officials are people with an office or
@@ -39,6 +41,12 @@ export interface TeamSectionProps {
   canInviteOwners: boolean;
   canRemoveOwner: boolean;
   isOwner: boolean;
+  communityName: string;
+  /** 20261212100000: the pending ownership hand-over, for owners and the successor. */
+  succession: PendingOwnershipSuccession | null;
+  successorCandidates: OwnershipSuccessorCandidate[];
+  successionError: string | null;
+  ownerResignMode: ResignMode;
   /** Rendered between the team list and the invitations (the second-approver section). */
   approverSection: (openInvite: (preset: string[]) => void) => ReactNode;
 }
@@ -49,9 +57,12 @@ export function TeamSection(props: TeamSectionProps) {
   const [invite, setInvite] = useState<{ open: boolean; preset: string[]; key: number }>({ open: false, preset: [], key: 0 });
   const openInvite = (preset: string[]) => setInvite((s) => ({ open: true, preset, key: s.key + 1 }));
   const target = officials?.find((o) => o.officerTermId === managing) ?? null;
+  const [choosingSuccessor, setChoosingSuccessor] = useState(false);
 
   return (
     <div className="flex flex-col gap-8">
+      {props.successionError && <Banner tone="danger">{props.successionError}</Banner>}
+      {props.succession && <SuccessionBanner slug={slug} communityName={props.communityName} succession={props.succession} />}
       <section className="flex flex-col gap-3" aria-labelledby="officials-heading">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -74,7 +85,15 @@ export function TeamSection(props: TeamSectionProps) {
         ) : (
           <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[var(--radius-lg)] border border-[var(--color-border)]">
             {(officials ?? []).map((o) => (
-              <OfficialRow key={o.officerTermId} official={o} onOpen={() => setManaging(o.officerTermId)} slug={slug} canRemoveOwner={props.canRemoveOwner} />
+              <OfficialRow
+                key={o.officerTermId}
+                official={o}
+                onOpen={() => setManaging(o.officerTermId)}
+                slug={slug}
+                canRemoveOwner={props.canRemoveOwner}
+                ownerResignMode={props.ownerResignMode}
+                onChooseSuccessor={() => setChoosingSuccessor(true)}
+              />
             ))}
           </ul>
         )}
@@ -97,6 +116,17 @@ export function TeamSection(props: TeamSectionProps) {
             </ul>
           )}
         </section>
+      )}
+
+      {isOwner && props.ownerResignMode === "succession" && (
+        <SuccessionDialog
+          open={choosingSuccessor}
+          onClose={() => setChoosingSuccessor(false)}
+          slug={slug}
+          communityId={communityId}
+          communityName={props.communityName}
+          candidates={props.successorCandidates}
+        />
       )}
 
       {target && (
@@ -131,11 +161,15 @@ function OfficialRow({
   onOpen,
   slug,
   canRemoveOwner,
+  ownerResignMode,
+  onChooseSuccessor,
 }: {
   official: CommunityOfficial;
   onOpen: () => void;
   slug: string;
   canRemoveOwner: boolean;
+  ownerResignMode: ResignMode;
+  onChooseSuccessor: () => void;
 }) {
   const office = o.title ?? roleLabel(o.role);
   const canSeeAccess = o.permissions !== null;
@@ -168,7 +202,14 @@ function OfficialRow({
             {o.canManage ? "Manage access" : "View access"}
           </Button>
         )}
-        {o.isOwner && (o.isSelf || canRemoveOwner) && <RemoveButton slug={slug} official={o} />}
+        {/* 20261212100000: the last owner resigns only by choosing a successor; nobody resigns while a hand-over waits. */}
+        {o.isOwner && o.isSelf && ownerResignMode === "succession" ? (
+          <button type="button" className="text-xs font-medium text-[var(--color-danger)] hover:underline" onClick={onChooseSuccessor}>
+            Resign
+          </button>
+        ) : (
+          o.isOwner && (o.isSelf ? ownerResignMode === "direct" : canRemoveOwner) && <RemoveButton slug={slug} official={o} />
+        )}
       </div>
     </li>
   );

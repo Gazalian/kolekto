@@ -3,12 +3,15 @@
 import {
   attestCommunityNotice,
   cancelApproverChange,
+  cancelOwnershipSuccession,
   createOfficerInvitation,
   createOfficialInvitation,
   DatabaseError,
   decideApproverChange,
   endOfficerTerm,
+  nominateOwnershipSuccessor,
   requestApproverChange,
+  respondOwnershipSuccession,
   revokeCommunityNotice,
   revokeOfficerInvitation,
   setCommunityEmailTopic,
@@ -20,6 +23,7 @@ import {
   updateCommunityProfile,
 } from "@kolekto/db";
 import { approverErrorMessage } from "./approver-view.ts";
+import { successionErrorMessage } from "./succession-view.ts";
 import {
   createOfficerInvitationSchema,
   createOfficialInvitationSchema,
@@ -420,5 +424,57 @@ export async function setCommunityPublicPageAction(slug: string, communityId: st
   }
   revalidatePath(`/c/${slug}/settings`);
   revalidatePath(`/${slug}`, "layout");
+  return { ok: true };
+}
+
+// ── Ownership succession (20261212100000) ────────────────────────────────────
+// The last owner nominates a successor; the successor accepts or declines;
+// any current owner may withdraw a pending hand-over. Every rule — who may
+// nominate, who is eligible, everything re-checked at acceptance — is the
+// database's. Inputs are checked only for shape.
+
+function successionFailure(error: unknown): ActionResult {
+  return { error: successionErrorMessage(error instanceof DatabaseError ? error.code : "UNKNOWN") };
+}
+
+export async function nominateOwnershipSuccessorAction(slug: string, communityId: string, successorUserId: string): Promise<ActionResult> {
+  if (!UUID.test(String(communityId)) || !UUID.test(String(successorUserId))) return { error: "Choose a successor." };
+  const caller = await requireCallerContext();
+  try {
+    await nominateOwnershipSuccessor(caller, { communityId, successorUserId });
+  } catch (error) {
+    return successionFailure(error);
+  }
+  revalidatePath(`/c/${slug}/settings`);
+  return { ok: true };
+}
+
+export async function respondOwnershipSuccessionAction(
+  slug: string,
+  successionId: string,
+  accept: boolean,
+): Promise<ActionResult & { outcome?: "accepted" | "declined" }> {
+  if (!UUID.test(String(successionId)) || typeof accept !== "boolean") return { error: successionErrorMessage("NOT_FOUND") };
+  const caller = await requireCallerContext();
+  let outcome: "accepted" | "declined";
+  try {
+    outcome = await respondOwnershipSuccession(caller, { successionId, accept });
+  } catch (error) {
+    return successionFailure(error);
+  }
+  // Ownership moved: every page of this community reads access afresh.
+  revalidatePath(`/c/${slug}`, "layout");
+  return { ok: true, outcome };
+}
+
+export async function cancelOwnershipSuccessionAction(slug: string, successionId: string): Promise<ActionResult> {
+  if (!UUID.test(String(successionId))) return { error: successionErrorMessage("NOT_FOUND") };
+  const caller = await requireCallerContext();
+  try {
+    await cancelOwnershipSuccession(caller, successionId);
+  } catch (error) {
+    return successionFailure(error);
+  }
+  revalidatePath(`/c/${slug}/settings`);
   return { ok: true };
 }

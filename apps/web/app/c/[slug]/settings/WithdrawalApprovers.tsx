@@ -71,8 +71,8 @@ export function WithdrawalApprovers({
         </h2>
         <p className="text-sm text-[var(--color-text-muted)]">
           A withdrawal a community owner requests must be reviewed by the community&rsquo;s one second approver, after the requester verifies it
-          with the code sent to their email. Nobody approves their own withdrawal. Only an owner, an admin, or an official given the
-          &ldquo;second approver&rdquo; permission can be chosen; an office title such as Treasurer gives no approval authority by itself. Once someone is in place, changing them needs a second person&rsquo;s
+          with the code sent to their email. Nobody approves their own withdrawal. Only an admin, or an official given the
+          &ldquo;second approver&rdquo; permission, can be chosen &mdash; never an owner; an office title such as Treasurer gives no approval authority by itself. Once someone is in place, changing them needs a second person&rsquo;s
           approval, and the notification contact is told about every change.
         </p>
       </div>

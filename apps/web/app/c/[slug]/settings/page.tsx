@@ -3,8 +3,10 @@ import {
   getCommunityNoticeStatus,
   getCommunityNotificationSettings,
   getGovernanceContact,
+  getPendingOwnershipSuccession,
   listApproverChangeRequests,
   listCommunityOfficials,
+  listOwnershipSuccessorCandidates,
   listWithdrawalApproverCandidates,
   listWithdrawalApproverHistory,
   myAssignablePermissions,
@@ -13,6 +15,8 @@ import {
   type CommunityNotificationSettings,
   type CommunityOfficial,
   type OfficerInvitation,
+  type OwnershipSuccessorCandidate,
+  type PendingOwnershipSuccession,
 } from "@kolekto/db";
 import { notFound } from "next/navigation";
 import { requireCallerContext } from "../../../../lib/caller.ts";
@@ -21,6 +25,7 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { approverPanelState, officeLabel, personWithOffice, type ApproverChoice, type ApproverPanelState } from "./approver-view.ts";
 import { PublicPageControl } from "./PublicPageControl.tsx";
 import { SettingsClient } from "./SettingsClient.tsx";
+import { resignMode, type ResignMode } from "./succession-view.ts";
 
 export const metadata = { title: "Settings" };
 
@@ -105,11 +110,38 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
         getGovernanceContact(caller, c.id),
         listApproverChangeRequests(caller, c.id),
       ]);
-      approvers = approverPanelState({ history, candidates, contact, requests, viewerUserId: currentUserId });
+      approvers = approverPanelState({ history, candidates, contact, requests, viewerUserId: currentUserId, candidatesLoaded: isOwner });
     } catch (error) {
       // Session 39 swallowed this, so a missing migration looked like a blank
       // "could not be loaded" with no cause anywhere. Log it and say why.
       approverError = loadFailure("second-approver details", error);
+    }
+  }
+
+  // 20261212100000: ownership hand-over. The pending one is shown to owners
+  // and to the nominated successor (the database decides who sees it); the
+  // last owner's Resign becomes "choose your successor", fed by the
+  // database's candidate list (verified current officials only).
+  let succession: PendingOwnershipSuccession | null = null;
+  let successorCandidates: OwnershipSuccessorCandidate[] = [];
+  let successionError: string | null = null;
+  let ownerResignMode: ResignMode = "direct";
+  if (!c.is_personal && officials) {
+    try {
+      succession = await getPendingOwnershipSuccession(caller, c.id);
+    } catch (error) {
+      successionError = loadFailure("ownership hand-over", error);
+    }
+    ownerResignMode = resignMode({
+      activeOwnerCount: officials.filter((o) => o.isOwner).length,
+      hasPendingSuccession: succession !== null,
+    });
+    if (isOwner && ownerResignMode === "succession" && successionError === null) {
+      try {
+        successorCandidates = await listOwnershipSuccessorCandidates(caller, c.id);
+      } catch (error) {
+        successionError = loadFailure("successor list", error);
+      }
     }
   }
 
@@ -153,6 +185,10 @@ export default async function SettingsPage({ params }: { params: Promise<{ slug:
       approvers={approvers}
       approverError={approverError}
       contactChoices={contactChoices}
+      succession={succession}
+      successorCandidates={successorCandidates}
+      successionError={successionError}
+      ownerResignMode={ownerResignMode}
       publicPage={publicPage}
     />
   );

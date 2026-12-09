@@ -100,11 +100,26 @@ export function approverPanelState(input: {
   contact: GovernanceContact | null;
   requests: readonly ApproverChangeRequest[];
   viewerUserId: string;
+  /**
+   * 20261212100000: the candidate list was loaded (an owner is viewing), so a
+   * sitting approver missing from it no longer qualifies for a NEW
+   * appointment — since 20261212100200 that means their email is not
+   * confirmed (an approver who became an owner reads as not eligible
+   * instead). Their approval power is unchanged; the screen asks for a
+   * replacement.
+   */
+  candidatesLoaded?: boolean;
 }): ApproverPanelState {
   const { history, candidates, contact, requests, viewerUserId } = input;
 
   // The database allows one active designation; take the newest if ever more.
   const active = history.find((d) => d.active) ?? null;
+  const notDesignatable =
+    active !== null &&
+    active.eligible &&
+    input.candidatesLoaded === true &&
+    active.userId !== viewerUserId &&
+    !candidates.some((c) => c.userId === active.userId);
   const current: CurrentApproverView | null = active
     ? {
         designationId: active.designationId,
@@ -112,9 +127,13 @@ export function approverPanelState(input: {
         label: personWithOffice(active.fullName, active.office),
         status: active.eligible ? "active" : "not_eligible",
         statusLabel: active.eligible ? "Active" : "Not eligible",
-        statusHelp: active.eligible
-          ? null
-          : "This person no longer has the second-approval permission (or their account is suspended), so they cannot approve withdrawals. Nobody has been chosen in their place: request a replacement.",
+        statusHelp: !active.eligible
+          ? active.officerRole === "owner"
+            ? "This person is now an owner of the community, and an owner cannot be its second approver, so they cannot approve a withdrawal another owner requests. Nobody has been chosen in their place: request a replacement."
+            : "This person no longer has the second-approval permission (or their account is suspended), so they cannot approve withdrawals. Nobody has been chosen in their place: request a replacement."
+          : notDesignatable
+            ? "This person can still approve withdrawals, but no longer meets the rules for this role (a confirmed email is required). Request a replacement."
+            : null,
         designatedAt: active.startedAt,
         designatedByName: active.designatedByName,
       }
@@ -182,7 +201,10 @@ export function approverErrorMessage(code: string): string {
     case "FORBIDDEN":
       return "You do not have permission to do that. Only community owners manage the second approver; owners, admins and officials who manage access decide replacement requests.";
     case "WITHDRAWAL_APPROVER_NOT_ELIGIBLE":
-      return "That person cannot be the second approver. Only a current admin or owner of this community, or an official given the second-approval permission, with an active account, can approve withdrawals.";
+      return "That person cannot be the second approver. Only a current admin of this community, or an official given the second-approval permission, with an active account and a confirmed email, can be chosen — never an owner.";
+    case "WITHDRAWAL_APPROVER_OWNER":
+    case "WITHDRAWAL_APPROVER_MAIN_OWNER":
+      return "An owner of the community cannot be its second approver. Choose an admin or an official with the second-approval permission.";
     case "WITHDRAWAL_APPROVER_SELF":
       return "You cannot choose yourself: nobody approves their own withdrawal or their own appointment.";
     case "WITHDRAWAL_APPROVER_SELF_REPLACE":

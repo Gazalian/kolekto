@@ -72,6 +72,13 @@ export const WATCHED_ACTIONS = [
   "officer.access_changed",
   "officer.grant_permission",
   "officer.revoke_permission",
+  // Ownership succession (20261212100000): a hand-over offered → the
+  // nominated successor; completed → the new owner. The outgoing owner is
+  // told by the officer_term.end notice their ended term produces.
+  "ownership.succession_requested",
+  "ownership.transferred",
+  // 20261212100100: the successor declined → the outgoing owner.
+  "ownership.succession_declined",
 ] as const;
 
 export type WatchedAction = (typeof WATCHED_ACTIONS)[number];
@@ -283,6 +290,11 @@ export function recipientPlan(action: string): RecipientPlan {
     case "officer.access_changed":
     case "officer.grant_permission":
     case "officer.revoke_permission":
+    // 20261212100000: the successor (offered) / the new owner (completed),
+    // verified by the processor as an officer of this community.
+    case "ownership.succession_requested":
+    case "ownership.transferred":
+    case "ownership.succession_declined":
       return { kind: "officer_term_holder" };
     case "withdrawal_approver.designated":
     case "withdrawal_approver.change_approved":
@@ -358,6 +370,8 @@ export interface PayloadFacts {
   readonly approverChange?: ApproverChange | null;
   /** An official's own access changed (20261209100000): read by parseAccessChange. */
   readonly accessChange?: AccessChange | null;
+  /** Ownership hand-over (20261212100000): read by parseOwnershipChange. */
+  readonly ownershipChange?: OwnershipChange | null;
 }
 
 /**
@@ -458,6 +472,19 @@ export function buildPayload(message: AuditMessage, facts: PayloadFacts): Payloa
         title: text(a?.title, 60),
         previous_title: text(a?.previousTitle, 60),
         removed_all: a?.removedAll ?? false,
+        changed_at: SAFE_ISO.test(message.created_at) ? message.created_at : null,
+      };
+    }
+    case "ownership.succession_requested":
+    case "ownership.transferred":
+    case "ownership.succession_declined": {
+      const o = facts.ownershipChange ?? null;
+      return {
+        ...base,
+        community_name: text(facts.communityName, 120),
+        community_slug: slug,
+        outgoing_name: text(o?.outgoingName, 120),
+        successor_name: text(o?.successorName, 120),
         changed_at: SAFE_ISO.test(message.created_at) ? message.created_at : null,
       };
     }
@@ -695,4 +722,47 @@ export function parseApproverChange(afterState: Record<string, unknown> | null):
     approvedByOffice: s("approved_by_office", 80),
     changedAt: typeof changed === "string" && SAFE_ISO.test(changed) ? changed : null,
   };
+}
+
+// ── Ownership succession (20261212100000) ───────────────────────────────────
+
+export interface OwnershipChange {
+  /** Who is told: the nominated successor (offered), the new owner (completed) or the outgoing owner (declined). Verified by the processor. */
+  readonly subjectUserId: string | null;
+  readonly outgoingName: string | null;
+  readonly successorName: string | null;
+}
+
+/**
+ * Read an ownership.succession_requested / ownership.transferred after_state.
+ * The database functions write it (no client can write the audit log); this
+ * is a defensive read all the same. Only the recipient's id and two names
+ * are used.
+ */
+export function parseOwnershipChange(action: string, afterState: Record<string, unknown> | null): OwnershipChange {
+  const uuid = (raw: unknown): string | null => (typeof raw === "string" && UUID_RE.test(raw) ? raw.toLowerCase() : null);
+  const name = (raw: unknown): string | null => (typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, 120) : null);
+  switch (action) {
+    case "ownership.succession_requested":
+      return {
+        subjectUserId: uuid(afterState?.["successor_user_id"]),
+        outgoingName: name(afterState?.["outgoing_name"]),
+        successorName: name(afterState?.["successor_name"]),
+      };
+    case "ownership.transferred":
+      return {
+        subjectUserId: uuid(afterState?.["new_owner_user_id"]),
+        outgoingName: name(afterState?.["previous_owner_name"]),
+        successorName: name(afterState?.["new_owner_name"]),
+      };
+    // 20261212100100: told to the owner who asked.
+    case "ownership.succession_declined":
+      return {
+        subjectUserId: uuid(afterState?.["outgoing_user_id"]),
+        outgoingName: name(afterState?.["outgoing_name"]),
+        successorName: name(afterState?.["successor_name"]),
+      };
+    default:
+      return { subjectUserId: null, outgoingName: null, successorName: null };
+  }
 }

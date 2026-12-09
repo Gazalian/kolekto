@@ -31,6 +31,11 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
   "officer.access_changed": "Your access changed",
   "officer.grant_permission": "Your access changed",
   "officer.revoke_permission": "Your access changed",
+  // 20261212100000: told to the nominated successor / the new owner.
+  "ownership.succession_requested": "Ownership hand-over",
+  "ownership.transferred": "You are now the owner",
+  // 20261212100100: told to the owner who asked.
+  "ownership.succession_declined": "Hand-over declined",
 };
 
 export function getNotificationLabel(eventType: string): string {
@@ -73,6 +78,12 @@ export function getNotificationDeepLink(eventType: string, payload: Record<strin
     case "officer.grant_permission":
     case "officer.revoke_permission":
       return payload.removed_all === true ? null : `/c/${slug}`;
+    // The successor accepts or declines in Settings → Team; the new owner
+    // reviews the team and second approver there.
+    case "ownership.succession_requested":
+    case "ownership.transferred":
+    case "ownership.succession_declined":
+      return `/c/${slug}/settings`;
     default:
       return null;
   }
@@ -118,6 +129,20 @@ export function getNotificationDescription(eventType: string, payload: Record<st
     case "officer.grant_permission":
     case "officer.revoke_permission":
       return describeAccessChange(payload);
+    case "ownership.succession_requested": {
+      const who = typeof payload.outgoing_name === "string" && payload.outgoing_name.trim() !== "" ? payload.outgoing_name : "The owner";
+      const community = typeof payload.community_name === "string" && payload.community_name.trim() !== "" ? payload.community_name : "a community";
+      return `${who} has asked you to take over as owner of ${community}`;
+    }
+    case "ownership.transferred": {
+      const community = typeof payload.community_name === "string" && payload.community_name.trim() !== "" ? payload.community_name : "your community";
+      return `You are now the owner of ${community}`;
+    }
+    case "ownership.succession_declined": {
+      const who = typeof payload.successor_name === "string" && payload.successor_name.trim() !== "" ? payload.successor_name : "The person you chose";
+      const community = typeof payload.community_name === "string" && payload.community_name.trim() !== "" ? payload.community_name : "your community";
+      return `${who} declined to take over as owner of ${community}; you are still the owner`;
+    }
     default:
       return "New notification";
   }
