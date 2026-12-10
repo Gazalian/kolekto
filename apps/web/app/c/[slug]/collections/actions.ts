@@ -298,6 +298,7 @@ export async function setCollectionTiersAction(
         quantityLimit: tier.quantityLimit,
         perOrderLimit: tier.perOrderLimit,
         codePrefix: tier.codePrefix?.toUpperCase(),
+        hidden: tier.hidden,
         sortOrder: tier.sortOrder ?? index,
       })),
     });
@@ -370,6 +371,7 @@ export async function setCollectionItemsAction(
         // the schema carried it, the write function accepted it, and this
         // mapping quietly left it out.
         imageUrl: item.imageUrl,
+        hidden: item.hidden,
         sortOrder: item.sortOrder ?? index,
       })),
     });

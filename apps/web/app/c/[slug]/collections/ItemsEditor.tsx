@@ -8,6 +8,7 @@ import { AmountField } from "./AmountField.tsx";
 import { IntegerField } from "./IntegerField.tsx";
 import { RichTextField } from "../../../../components/RichTextField.tsx";
 import { QUANTITY_RANGES } from "./numeric-input.ts";
+import { canRemoveOption, quantityProblem, stockLine, type OptionStock } from "./option-stock.ts";
 import { ZoomableImage } from "../../../../components/ImageViewer.tsx";
 
 /**
@@ -33,6 +34,8 @@ export interface ItemDraft {
   maxPerOrder?: string;
   /** Set only by the upload control below — never typed in by hand. */
   imageUrl?: string | undefined;
+  /** Off sale: kept, with its history, but not offered. Absent on a row never saved. */
+  hidden?: boolean;
 }
 
 export function emptyItem(): ItemDraft {
@@ -46,10 +49,19 @@ export function ItemsEditor({
   slug,
   collectionSlug,
   collectionId,
+  published = false,
+  stock = {},
+  priceLocked = false,
 }: {
   items: ItemDraft[];
   onChange: (items: ItemDraft[]) => void;
   disabled?: boolean;
+  /** As TiersEditor's: editing a published collection (20261213100000). */
+  published?: boolean;
+  /** Sold and held units by item id. Only meaningful when `published`. */
+  stock?: Readonly<Record<string, OptionStock>>;
+  /** A saved item's price is read-only: changing a published price needs collection.change_amount. */
+  priceLocked?: boolean;
   /**
    * All three present enables the image control. A draft has to exist before
    * an image can be uploaded against it (the upload is a server action scoped
@@ -88,11 +100,22 @@ export function ItemsEditor({
     <div className="flex flex-col gap-4">
       {items.map((item, index) => {
         const isDuplicate = duplicateNames.has(item.name.trim().toLowerCase());
+        const saved = published && Boolean(item.id);
+        const rowStock = saved ? (stock[item.id!] ?? { sold: 0, held: 0 }) : undefined;
+        const limitProblem = quantityProblem(item.quantityAvailable, rowStock);
         return (
           <div
             key={item.id ?? index}
             className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3"
           >
+            {saved && rowStock && (
+              <p className="text-xs text-[var(--color-text-muted)]">
+                {item.hidden ? (
+                  <span className="mr-1 font-medium text-[var(--color-text)]">Off sale ·</span>
+                ) : null}
+                {stockLine(item.quantityAvailable, rowStock)}
+              </p>
+            )}
             {items.length > 1 && !disabled && (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--color-text-muted)]">Item {index + 1}</span>
@@ -141,9 +164,15 @@ export function ItemsEditor({
               <AmountField
                 label="Price"
                 placeholder="e.g. 35,000"
-                hint="Per item."
+                hint={
+                  saved
+                    ? priceLocked
+                      ? "Changing a published price needs permission to change amounts."
+                      : "Per item. A new price applies to new orders only; orders already placed keep theirs."
+                    : "Per item."
+                }
                 value={item.price}
-                disabled={disabled}
+                disabled={disabled || (saved && priceLocked)}
                 required
                 onValueChange={(price) => update(index, { price })}
               />
@@ -165,6 +194,7 @@ export function ItemsEditor({
                 range={QUANTITY_RANGES.itemQuantity}
                 value={item.quantityAvailable ?? ""}
                 disabled={disabled}
+                {...(limitProblem ? { error: limitProblem } : {})}
                 onValueChange={(value) => update(index, { quantityAvailable: value })}
               />
               <IntegerField
@@ -176,15 +206,33 @@ export function ItemsEditor({
                 onValueChange={(value) => update(index, { maxPerOrder: value })}
               />
             </div>
-            {items.length > 1 && !disabled && (
-              <button
-                type="button"
-                className="self-start text-xs font-medium text-[var(--color-danger)] hover:underline"
-                onClick={() => onChange(items.filter((_, i) => i !== index))}
-              >
-                <Trash2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
-                Remove item
-              </button>
+            {!disabled && (saved || items.length > 1) && (
+              <div className="flex flex-wrap items-center gap-4">
+                {saved && (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-[var(--color-primary)] hover:underline"
+                    onClick={() => update(index, { hidden: !item.hidden })}
+                  >
+                    {item.hidden ? "Put back on sale" : "Stop selling"}
+                  </button>
+                )}
+                {items.length > 1 && canRemoveOption(rowStock) && (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-[var(--color-danger)] hover:underline"
+                    onClick={() => onChange(items.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
+                    Remove item
+                  </button>
+                )}
+                {saved && !canRemoveOption(rowStock) && (
+                  <span className="text-xs text-[var(--color-text-muted)]">
+                    Ordered before, so it stays in your records. Stop selling it to take it off the page.
+                  </span>
+                )}
+              </div>
             )}
           </div>
         );
@@ -342,6 +390,7 @@ export function itemsToPayload(items: ItemDraft[]): Record<string, unknown>[] {
     ...(item.quantityAvailable?.trim() ? { quantityAvailable: Number(item.quantityAvailable.trim()) } : {}),
     ...(item.maxPerOrder?.trim() ? { maxPerOrder: Number(item.maxPerOrder.trim()) } : {}),
     ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+    ...(item.hidden !== undefined ? { hidden: item.hidden } : {}),
     sortOrder: index,
   }));
 }

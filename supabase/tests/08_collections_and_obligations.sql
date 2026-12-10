@@ -417,13 +417,18 @@ select throws_ok(
   'a published collection''s amount cannot be changed (collection.change_amount needs a second approver)'
 );
 
-select throws_ok(
+-- 20261213100000: a published collection's options are edited in place, by
+-- id. Who may reprice, the quantity floor and what an edit never touches are
+-- proved in 105_published_collection_editing.sql.
+select lives_ok(
   format(
-    $$ select app.set_collection_tiers(%L, '[{"name": "Standard", "price_kobo": "100"}]'::jsonb) $$,
-    (select id from tmp_tiered)
+    $$ select app.set_collection_tiers(%L, (
+         select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'price_kobo', price_kobo::text,
+                                             'description', 'Edited after publication') order by sort_order)
+         from public.collection_tiers where collection_id = %L)) $$,
+    (select id from tmp_tiered), (select id from tmp_tiered)
   ),
-  'P0001', null,
-  'a published collection''s options cannot be rewritten'
+  'a published collection''s options can be edited in place, by id'
 );
 
 select lives_ok(

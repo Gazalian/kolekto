@@ -15,19 +15,21 @@ import {
   deleteDraftCollectionAction,
   setCollectionActivityVisibilityAction,
   setCollectionEventAction,
+  setCollectionFeeModeAction,
   setCollectionFieldsAction,
   setCollectionItemsAction,
   setCollectionStoryAction,
   setCollectionSuggestedAmountsAction,
   setCollectionTiersAction,
-  setItemHiddenAction,
-  setTierHiddenAction,
   updateCollectionAction,
 } from "../actions.ts";
 import { AmountField } from "../AmountField.tsx";
 import { CoverUploader } from "../CoverUploader.tsx";
 import { GalleryEditor } from "../GalleryEditor.tsx";
 import { EventEditor, type EventDraft } from "../EventEditor.tsx";
+import { FeeConfigurator, type FeeBearerChoice } from "../FeeConfigurator.tsx";
+import { feePreviewRows, flowFor, flowHas, flowKeyFor } from "../new/flows.ts";
+import type { OptionStock } from "../option-stock.ts";
 import { ItemsEditor, itemsToPayload, type ItemDraft } from "../ItemsEditor.tsx";
 import { RecurringPlanSettings } from "./RecurringPlanSettings.tsx";
 import { DESCRIPTION_MAX_LENGTH } from "../new/readiness.ts";
@@ -59,6 +61,21 @@ function nairaFromKobo(value: number | null): string {
   return remainder === 0n ? whole.toString() : `${whole}.${remainder.toString().padStart(2, "0")}`;
 }
 
+/** One tier's or item's sold and held units, keyed by its id (20261213100000). */
+export interface OptionStockView extends OptionStock {
+  readonly id: string;
+}
+
+/**
+ * After a whole-list save, the ids the rows now hold (in display order) are
+ * written back into the drafts, so a row added on this screen is updated — not
+ * created again — the next time it is saved (ADR 0010).
+ */
+function withSavedIds<T extends { id?: string | undefined }>(drafts: T[], savedIds: string[] | undefined): T[] {
+  if (!savedIds || savedIds.length !== drafts.length) return drafts;
+  return drafts.map((draft, index) => ({ ...draft, id: savedIds[index] }));
+}
+
 export function SettingsPanel({
   slug,
   collection,
@@ -70,7 +87,10 @@ export function SettingsPanel({
   canEdit,
   canChangeAmount = false,
   galleryUrls = [],
+  optionStock = [],
 }: {
+  /** Sold and held units per tier or item. Empty on a draft. */
+  optionStock?: OptionStockView[];
   /** collection.change_amount (second approver for a recurring plan's amount). */
   canChangeAmount?: boolean;
   /** A fundraiser's saved gallery, in order. Empty before one is saved (the cover then stands alone). */
@@ -114,6 +134,7 @@ export function SettingsPanel({
       quantityLimit: tier.quantity_limit === null ? "" : String(tier.quantity_limit),
       perOrderLimit: tier.per_order_limit === null ? "" : String(tier.per_order_limit),
       codePrefix: tier.code_prefix ?? "",
+      hidden: tier.hidden,
     })),
   );
   const [questionDrafts, setQuestionDrafts] = useState<QuestionDraft[]>(
@@ -135,6 +156,7 @@ export function SettingsPanel({
       quantityAvailable: item.quantity_available === null ? "" : String(item.quantity_available),
       maxPerOrder: item.max_per_order === null ? "" : String(item.max_per_order),
       imageUrl: item.image_url ?? undefined,
+      hidden: item.hidden,
     })),
   );
   const [eventDraft, setEventDraft] = useState<EventDraft>({
@@ -151,6 +173,16 @@ export function SettingsPanel({
     why: collection.story_why ?? "",
     impact: collection.story_impact ?? "",
   });
+
+  const [feeBearer, setFeeBearer] = useState<FeeBearerChoice>(collection.fee_mode as FeeBearerChoice);
+
+  // The creation flow this collection came from (derived, never stored —
+  // ADR 0013), so Settings uses the same words and the same fee examples.
+  const flow = flowFor(flowKeyFor(collection));
+  const tierVocabulary = flowHas(flow, "tickets") ? "ticket" : flowHas(flow, "packages") ? "package" : "option";
+  const stockById = Object.fromEntries(optionStock.map((row) => [row.id, { sold: row.sold, held: row.held }]));
+  // A saved row's price on a published collection needs collection.change_amount.
+  const priceLocked = !isDraft && !canChangeAmount;
 
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -190,8 +222,11 @@ export function SettingsPanel({
         participationMode: collection.participation_mode,
         paymentPlan: collection.payment_plan,
         fixedAmount: isDraft ? fixedAmount : nairaFromKobo(collection.fixed_amount_kobo),
-        minAmount: isDraft ? minAmount : nairaFromKobo(collection.min_amount_kobo),
-        maxAmount: isDraft ? maxAmount : nairaFromKobo(collection.max_amount_kobo),
+        // 20261213100000: open min/max may change after publication with
+        // collection.change_amount (the database checks it); the fixed amount
+        // stays as published.
+        minAmount,
+        maxAmount,
         targetAmount,
         startsAt,
         deadlineAt,
@@ -222,8 +257,9 @@ export function SettingsPanel({
     <div className="flex flex-col gap-4">
       {!isDraft && !isFinished && collection.schedule !== "recurring" && (
         <Banner tone="info">
-          This collection is published, so what it asks people to pay is fixed. Its wording, dates and visibility can
-          still be changed. Changing an amount after publication needs a second approver, which is not built yet.
+          This collection is published. You can still change everything you set up when you created it. Changes apply
+          to new payments only: payments already made keep their amounts, fees and what they bought. The one thing that
+          stays fixed is a single amount everyone pays.
         </Banner>
       )}
       {!isDraft && !isFinished && collection.schedule === "recurring" && (
@@ -271,13 +307,34 @@ export function SettingsPanel({
             />
           </div>
 
-          {isDraft && collection.amount_model === "fixed" && (
-            <AmountField label="Amount each person pays" value={fixedAmount} onValueChange={setFixedAmount} />
+          {/* A published plan's amount is changed under "The plan", with a second approver. */}
+          {collection.amount_model === "fixed" && (isDraft || collection.schedule !== "recurring") && (
+            <AmountField
+              label="Amount each person pays"
+              value={fixedAmount}
+              disabled={!isDraft}
+              {...(!isDraft
+                ? { hint: "Fixed once published: members' obligations were set at this amount." }
+                : {})}
+              onValueChange={setFixedAmount}
+            />
           )}
-          {isDraft && collection.amount_model === "open_amount" && (
+          {collection.amount_model === "open_amount" && (
             <div className="grid gap-4 sm:grid-cols-2">
-              <AmountField label="Smallest contribution" value={minAmount} onValueChange={setMinAmount} />
-              <AmountField label="Largest contribution" value={maxAmount} onValueChange={setMaxAmount} />
+              <AmountField
+                label="Smallest contribution"
+                value={minAmount}
+                disabled={isFinished || priceLocked}
+                {...(priceLocked ? { hint: "Changing this needs permission to change amounts." } : {})}
+                onValueChange={setMinAmount}
+              />
+              <AmountField
+                label="Largest contribution"
+                value={maxAmount}
+                disabled={isFinished || priceLocked}
+                {...(priceLocked ? { hint: "Changing this needs permission to change amounts." } : {})}
+                onValueChange={setMaxAmount}
+              />
             </div>
           )}
 
@@ -364,72 +421,62 @@ export function SettingsPanel({
         <Card>
           <CardBody className="flex flex-col gap-4">
             <div>
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">Options</h2>
+              <h2 className="text-sm font-semibold text-[var(--color-text)]">
+                {tierVocabulary === "ticket" ? "Tickets" : tierVocabulary === "package" ? "Packages" : "Options"}
+              </h2>
               <p className="text-xs text-[var(--color-text-muted)]">
                 {isDraft
-                  ? "Each option keeps its identity when you rename it, so a contributor who chose it still gets what they paid for."
-                  : "A published option's price cannot change. Hide one to take it off sale — it is never deleted."}
+                  ? "Each one keeps its identity when you rename it, so a contributor who chose it still gets what they paid for."
+                  : "Rename, describe, reprice, restock or add more. What has been bought stays exactly as it was bought, and a quantity cannot go below what has been sold."}
               </p>
             </div>
 
-            {isDraft ? (
-              <>
-                <TiersEditor tiers={tierDrafts} onChange={setTierDrafts} />
-                <Button
-                  variant="secondary"
-                  loading={isPending}
-                  onClick={() => {
-                    setMessage(null);
-                    startTransition(async () => {
-                      const result = await setCollectionTiersAction(slug, collection.slug, {
-                        collectionId: collection.id,
-                        tiers: tierDrafts.map((tier, index) => ({
-                          ...(tier.id ? { id: tier.id } : {}),
-                          name: tier.name.trim(),
-                          ...(tier.description?.trim() ? { description: tier.description.trim() } : {}),
-                          price: tier.price.trim(),
-                          ...(tier.quantityLimit?.trim() ? { quantityLimit: Number(tier.quantityLimit.trim()) } : {}),
-                          ...(tier.perOrderLimit?.trim()
-                            ? { perOrderLimit: Number(tier.perOrderLimit.trim()) }
-                            : {}),
-                          ...(tier.codePrefix?.trim() ? { codePrefix: tier.codePrefix.trim() } : {}),
-                          sortOrder: index,
-                        })),
-                      });
-                      setMessage(
-                        result.error
-                          ? { tone: "danger", text: result.error }
-                          : { tone: "success", text: "Options saved." },
-                      );
-                      if (!result.error) router.refresh();
+            <TiersEditor
+              tiers={tierDrafts}
+              onChange={setTierDrafts}
+              disabled={isFinished}
+              vocabulary={tierVocabulary}
+              published={!isDraft}
+              stock={stockById}
+              priceLocked={priceLocked}
+            />
+            {!isFinished && (
+              <Button
+                variant="secondary"
+                loading={isPending}
+                onClick={() => {
+                  setMessage(null);
+                  startTransition(async () => {
+                    const result = await setCollectionTiersAction(slug, collection.slug, {
+                      collectionId: collection.id,
+                      tiers: tierDrafts.map((tier, index) => ({
+                        ...(tier.id ? { id: tier.id } : {}),
+                        name: tier.name.trim(),
+                        ...(tier.description?.trim() ? { description: tier.description.trim() } : {}),
+                        price: tier.price.trim(),
+                        ...(tier.quantityLimit?.trim() ? { quantityLimit: Number(tier.quantityLimit.trim()) } : {}),
+                        ...(tier.perOrderLimit?.trim()
+                          ? { perOrderLimit: Number(tier.perOrderLimit.trim()) }
+                          : {}),
+                        ...(tier.codePrefix?.trim() ? { codePrefix: tier.codePrefix.trim() } : {}),
+                        ...(tier.hidden !== undefined ? { hidden: tier.hidden } : {}),
+                        sortOrder: index,
+                      })),
                     });
-                  }}
-                >
-                  Save options
-                </Button>
-              </>
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {tiers.map((tier) => (
-                  <li key={tier.id} className="flex items-center justify-between gap-3 text-sm">
-                    <span className={tier.hidden ? "text-[var(--color-text-faint)] line-through" : ""}>{tier.name}</span>
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-[var(--color-primary)] hover:underline"
-                      disabled={isPending || isFinished}
-                      onClick={() =>
-                        startTransition(async () => {
-                          const result = await setTierHiddenAction(slug, collection.slug, tier.id, !tier.hidden);
-                          if (result.error) setMessage({ tone: "danger", text: result.error });
-                          else router.refresh();
-                        })
-                      }
-                    >
-                      {tier.hidden ? "Show" : "Hide"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                    if (result.error) {
+                      setMessage({ tone: "danger", text: result.error });
+                      return;
+                    }
+                    // A row saved without an id is now a real row: carry its id
+                    // back, or saving again would try to create it twice (ADR 0010).
+                    setTierDrafts((drafts) => withSavedIds(drafts, result.savedIds));
+                    setMessage({ tone: "success", text: "Saved." });
+                    router.refresh();
+                  });
+                }}
+              >
+                Save {tierVocabulary === "ticket" ? "tickets" : tierVocabulary === "package" ? "packages" : "options"}
+              </Button>
             )}
           </CardBody>
         </Card>
@@ -443,58 +490,44 @@ export function SettingsPanel({
               <p className="text-xs text-[var(--color-text-muted)]">
                 {isDraft
                   ? "Each item keeps its identity when you rename it, so an order already placed still refers to the same thing."
-                  : "A published item's price cannot change. Hide one to take it off sale — it is never deleted."}
+                  : "Rename, describe, reprice, restock or add items. Orders already placed keep what they bought and what they paid."}
               </p>
             </div>
 
-            {isDraft ? (
-              <>
-                <ItemsEditor
-                  items={itemDrafts}
-                  onChange={setItemDrafts}
-                  slug={slug}
-                  collectionSlug={collection.slug}
-                  collectionId={collection.id}
-                />
-                <Button
-                  variant="secondary"
-                  loading={isPending}
-                  onClick={() =>
-                    save("Items saved.", () =>
-                      setCollectionItemsAction(slug, collection.slug, {
-                        collectionId: collection.id,
-                        items: itemsToPayload(itemDrafts),
-                      }),
-                    )
-                  }
-                >
-                  Save items
-                </Button>
-              </>
-            ) : items.length === 0 ? (
-              <p className="text-sm text-[var(--color-text-muted)]">This collection has no items.</p>
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {items.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
-                    <span className={item.hidden ? "text-[var(--color-text-faint)] line-through" : ""}>{item.name}</span>
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-[var(--color-primary)] hover:underline"
-                      disabled={isPending || isFinished}
-                      onClick={() =>
-                        startTransition(async () => {
-                          const result = await setItemHiddenAction(slug, collection.slug, item.id, !item.hidden);
-                          if (result.error) setMessage({ tone: "danger", text: result.error });
-                          else router.refresh();
-                        })
-                      }
-                    >
-                      {item.hidden ? "Show" : "Hide"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            <ItemsEditor
+              items={itemDrafts}
+              onChange={setItemDrafts}
+              disabled={isFinished}
+              slug={slug}
+              collectionSlug={collection.slug}
+              collectionId={collection.id}
+              published={!isDraft}
+              stock={stockById}
+              priceLocked={priceLocked}
+            />
+            {!isFinished && (
+              <Button
+                variant="secondary"
+                loading={isPending}
+                onClick={() => {
+                  setMessage(null);
+                  startTransition(async () => {
+                    const result = await setCollectionItemsAction(slug, collection.slug, {
+                      collectionId: collection.id,
+                      items: itemsToPayload(itemDrafts),
+                    });
+                    if (result.error) {
+                      setMessage({ tone: "danger", text: result.error });
+                      return;
+                    }
+                    setItemDrafts((drafts) => withSavedIds(drafts, result.savedIds));
+                    setMessage({ tone: "success", text: "Items saved." });
+                    router.refresh();
+                  });
+                }}
+              >
+                Save items
+              </Button>
             )}
           </CardBody>
         </Card>
@@ -680,46 +713,12 @@ export function SettingsPanel({
         </Card>
       )}
 
-      {(!isFundraiser || (!isDraft && fields.length > 0)) && (
-      <Card>
-        <CardBody className="flex flex-col gap-4">
-          <div>
+      {/* A published fundraiser that kept questions from before session 87 shows
+          them read-only: a fundraiser asks donors no extra questions. */}
+      {isFundraiser && !isDraft && fields.length > 0 && (
+        <Card>
+          <CardBody className="flex flex-col gap-3">
             <h2 className="text-sm font-semibold text-[var(--color-text)]">Questions</h2>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              {isDraft
-                ? "Asked in addition to the contributor's name and contact details."
-                : "A published collection's questions are fixed, because each answer is stored against its question."}
-            </p>
-          </div>
-
-          {isDraft ? (
-            <>
-              <QuestionsEditor questions={questionDrafts} onChange={setQuestionDrafts} />
-              <Button
-                variant="secondary"
-                loading={isPending}
-                onClick={() => {
-                  setMessage(null);
-                  startTransition(async () => {
-                    const result = await setCollectionFieldsAction(slug, collection.slug, {
-                      collectionId: collection.id,
-                      fields: questionsToFields(questionDrafts),
-                    });
-                    setMessage(
-                      result.error
-                        ? { tone: "danger", text: result.error }
-                        : { tone: "success", text: "Questions saved." },
-                    );
-                    if (!result.error) router.refresh();
-                  });
-                }}
-              >
-                Save questions
-              </Button>
-            </>
-          ) : fields.length === 0 ? (
-            <p className="text-sm text-[var(--color-text-muted)]">This collection asks no extra questions.</p>
-          ) : (
             <ul className="flex flex-col gap-1 text-sm text-[var(--color-text-muted)]">
               {fields.map((field) => (
                 <li key={field.id}>
@@ -728,10 +727,103 @@ export function SettingsPanel({
                 </li>
               ))}
             </ul>
+          </CardBody>
+        </Card>
+      )}
+
+      {!isFundraiser && (
+        <Card>
+          <CardBody className="flex flex-col gap-4">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--color-text)]">Questions</h2>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                {isDraft
+                  ? "Asked in addition to the contributor's name and contact details."
+                  : "Reword, reorder or make a question optional, or add an optional one. Answers already given stay under their question, so a question that has answers cannot be removed or change type."}
+              </p>
+            </div>
+
+            <QuestionsEditor
+              questions={questionDrafts}
+              onChange={setQuestionDrafts}
+              disabled={isFinished}
+              lockedKeys={isDraft ? [] : fields.map((field) => field.key)}
+            />
+            {!isFinished && (
+              <Button
+                variant="secondary"
+                loading={isPending}
+                onClick={() => {
+                  setMessage(null);
+                  const sent = questionsToFields(questionDrafts);
+                  startTransition(async () => {
+                    const result = await setCollectionFieldsAction(slug, collection.slug, {
+                      collectionId: collection.id,
+                      fields: sent,
+                    });
+                    if (result.error) {
+                      setMessage({ tone: "danger", text: result.error });
+                      return;
+                    }
+                    // Keep the keys just stored, so the next save updates these
+                    // questions rather than adding them again.
+                    setQuestionDrafts(
+                      sent.map((field) => ({
+                        key: field.key,
+                        label: field.label,
+                        type: field.type,
+                        options: (field.options ?? []).join(", "),
+                        required: field.required,
+                      })),
+                    );
+                    setMessage({ tone: "success", text: "Questions saved." });
+                    router.refresh();
+                  });
+                }}
+              >
+                Save questions
+              </Button>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      <Card>
+        <CardBody className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--color-text)]">Who pays the fees</h2>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              {isDraft
+                ? "The same choice you made when creating it."
+                : "Applies to payments started after you save. Payments already made keep the fees they were charged."}
+            </p>
+          </div>
+          <FeeConfigurator
+            bearer={feeBearer}
+            onBearerChange={setFeeBearer}
+            fixedBearer={isFundraiser}
+            category={collection.category}
+            contributionNoun={flow.vocabulary.contribution}
+            amounts={feePreviewRows({ flow, fixedAmount, minAmount, suggestedAmounts, tiers: tierDrafts, items: itemDrafts })}
+            maxExamples={1}
+            disabled={isFinished}
+          />
+          {!isFinished && !isFundraiser && (
+            <Button
+              variant="secondary"
+              loading={isPending}
+              disabled={feeBearer === collection.fee_mode}
+              onClick={() =>
+                save("Who pays the fees saved.", () =>
+                  setCollectionFeeModeAction(slug, collection.slug, { collectionId: collection.id, feeMode: feeBearer }),
+                )
+              }
+            >
+              Save who pays the fees
+            </Button>
           )}
         </CardBody>
       </Card>
-      )}
 
       {isDraft && (
         <Card>

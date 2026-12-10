@@ -935,7 +935,9 @@ export async function setCollectionTiers(
     quantity_limit: tier.quantityLimit ?? null,
     per_order_limit: tier.perOrderLimit ?? null,
     code_prefix: tier.codePrefix ?? null,
-    hidden: tier.hidden ?? false,
+    // Null, not false: an omitted value keeps the stored one (20261213100000),
+    // so re-saving the list never puts an option taken off sale back on it.
+    hidden: tier.hidden ?? null,
     sort_order: tier.sortOrder ?? index,
   }));
 
@@ -969,7 +971,11 @@ export interface CollectionItemPayload {
   sortOrder?: number | undefined;
 }
 
-/** Full replace, matched by id. Draft only — a published item's price is part of the offer. */
+/**
+ * The whole list, matched by id and updated in place. Since 20261213100000 also
+ * after publication: a price change needs collection.change_amount, a quantity
+ * never goes below sold + held, and an item with payments is never removed.
+ */
 export async function setCollectionItems(
   caller: CallerContext,
   input: { collectionId: string; items: readonly CollectionItemPayload[] },
@@ -984,7 +990,8 @@ export async function setCollectionItems(
     quantity_available: item.quantityAvailable ?? null,
     max_per_order: item.maxPerOrder ?? null,
     image_url: item.imageUrl ?? null,
-    hidden: item.hidden ?? false,
+    // Null keeps the stored value, as for tiers.
+    hidden: item.hidden ?? null,
     sort_order: item.sortOrder ?? index,
   }));
 
@@ -996,6 +1003,40 @@ export async function setCollectionItems(
 
 export async function setItemHidden(caller: CallerContext, itemId: string, hidden: boolean): Promise<void> {
   await call(caller, (tx) => tx`select app.set_item_hidden(${itemId}, ${hidden})`);
+}
+
+/** One tier or item's stock as Settings shows it. Exactly one of tierId / itemId is set. */
+export interface CollectionOptionStock {
+  tierId: string | null;
+  itemId: string | null;
+  /** The configured total. Null is unlimited. */
+  quantityLimit: number | null;
+  /** Units on applied contributions. Pending or failed payments are never counted. */
+  sold: number;
+  /** Units a checkout in progress is holding right now. */
+  held: number;
+}
+
+/**
+ * Sold and held units per tier and item (20261213100000), by the rule a
+ * quantity edit is checked against: a limit may not go below sold + held.
+ * collection.draft; read-only.
+ */
+export async function getCollectionOptionStock(
+  caller: CallerContext,
+  collectionId: string,
+): Promise<CollectionOptionStock[]> {
+  const rows = await call(caller, (tx) =>
+    tx<{ tier_id: string | null; item_id: string | null; quantity_limit: number | null; sold: number; held: number }[]>`
+      select tier_id, item_id, quantity_limit, sold, held from app.get_collection_option_stock(${collectionId})`,
+  );
+  return rows.map((row) => ({
+    tierId: row.tier_id,
+    itemId: row.item_id,
+    quantityLimit: row.quantity_limit,
+    sold: row.sold,
+    held: row.held,
+  }));
 }
 
 /** The date and place a ticketed collection is for. Editable after publication: a venue moves, a price does not. */

@@ -170,6 +170,43 @@ export async function attemptState(reference: string): Promise<AttemptState> {
   });
 }
 
+/**
+ * Everything one purchase stored, as text: the attempt and its frozen lines,
+ * the contribution and its lines, the reservations, and the capture and fee
+ * journals with their entries. Compared before and after an organiser's edit
+ * to prove the edit rewrote none of it.
+ */
+export async function purchaseRecord(reference: string): Promise<unknown> {
+  return withSql(async (sql) => {
+    const [row] = await sql<{ record: unknown }[]>`
+      with a as (select * from public.payment_attempts where reference = ${reference})
+      select json_build_object(
+        'attempt', (select json_build_object('status', status::text, 'amount', amount_kobo::text,
+                      'contribution', contribution_kobo::text, 'fees', total_fees_kobo::text) from a),
+        'attempt_lines', (select json_agg(json_build_object('line', l.line_no, 'item', l.item_id, 'tier', l.tier_id,
+                      'quantity', l.quantity, 'unit', l.unit_price_kobo::text, 'amount', l.amount_kobo::text) order by l.line_no)
+                    from public.payment_attempt_lines l where l.attempt_id = (select id from a)),
+        'contributions', (select json_agg(json_build_object('id', c.id, 'contribution', c.contribution_kobo::text,
+                      'charged', c.total_charged_kobo::text, 'status', c.status::text) order by c.id)
+                    from public.contributions c where c.attempt_id = (select id from a)),
+        'contribution_lines', (select json_agg(json_build_object('line', l.line_no, 'item', l.item_id, 'tier', l.tier_id,
+                      'quantity', l.quantity, 'unit', l.unit_price_kobo::text, 'amount', l.amount_kobo::text) order by l.line_no)
+                    from public.contribution_lines l join public.contributions c on c.id = l.contribution_id
+                    where c.attempt_id = (select id from a)),
+        'reservations', (select json_agg(json_build_object('line', r.line_no, 'quantity', r.quantity, 'status', r.status::text) order by r.line_no)
+                    from public.stock_reservations r where r.attempt_id = (select id from a)),
+        'journals', (select json_agg(json_build_object('key', j.idempotency_key, 'entries',
+                      (select json_agg(json_build_object('account', e.account_id, 'direction', e.direction::text,
+                         'amount', e.amount_kobo::text) order by e.id) from public.ledger_entries e where e.journal_id = j.id))
+                      order by j.idempotency_key)
+                    from public.ledger_journals j
+                    where j.source_type in ('capture', 'fee') and j.idempotency_key like '%:' || (select id from a)::text)
+      ) as record`;
+    if (!row) throw new Error(`no payment attempt for ${reference}`);
+    return row.record;
+  });
+}
+
 // ── The review screen ────────────────────────────────────────────────────────
 
 /** "₦1,234.50" → 123450n. For checking what the page shows; the server never parses display text. */

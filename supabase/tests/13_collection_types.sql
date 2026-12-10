@@ -10,7 +10,7 @@
 --
 --   · an item is identified by its id, never its name (ADR 0010 for items)
 --   · an item cannot exist on a collection that does not sell items
---   · items and prices are fixed once published; a venue is not
+--   · items and prices can change after publication, in place (20261213100000); a venue too
 --   · a recurring collection owes per period, and a period has to be opened
 --   · a cycle is opened once and cannot be opened twice
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -172,7 +172,7 @@ select is(
   'the setting is stored'
 );
 
--- Tickets are tiers: stable ids, availability, and a price that locks on publish.
+-- Tickets are tiers: stable ids, availability, and a price that changes in place after publish.
 select is(
   app.set_collection_tiers(
     (select id from tmp_dinner),
@@ -212,11 +212,16 @@ select is(
   'the public page can tell an open collection is not asking a named list'
 );
 
-select throws_ok(
-  format($$ select app.set_collection_tiers(%L, '[{"name": "Regular", "price_kobo": "100"}]'::jsonb) $$,
-         (select id from tmp_dinner)),
-  'P0001', null,
-  'the ticket price cannot change after publication'
+-- 20261213100000: a published ticket price can change for future buyers.
+-- Who may change it, and that recorded purchases keep their price, are proved
+-- in 105_published_collection_editing.sql.
+select lives_ok(
+  format($$ select app.set_collection_tiers(%L, (
+           select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'price_kobo', (price_kobo + 100000)::text,
+                                               'quantity_limit', quantity_limit) order by sort_order)
+           from public.collection_tiers where collection_id = %L)) $$,
+         (select id from tmp_dinner), (select id from tmp_dinner)),
+  'a published ticket price can change, in place, for future buyers'
 );
 
 reset role;

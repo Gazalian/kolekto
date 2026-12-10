@@ -20,6 +20,7 @@ import {
   getCollectionExpectedSummary,
   getCollectionFinancialOverview,
   getCollectionOptionSales,
+  getCollectionOptionStock,
   getCollectionPublishProblems,
   type CollectionPublishProblem,
   listCollectionContributors,
@@ -29,6 +30,7 @@ import { requireCallerContext } from "../../../../../lib/caller.ts";
 import { getCommunityAccess, hasPermission } from "../../../../../lib/permissions.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { CollectionDetailClient, type ObligationRow } from "./CollectionDetailClient.tsx";
+import type { OptionStockView } from "./SettingsPanel.tsx";
 import type { ExportFieldChoice } from "./export-fields.ts";
 import {
   CONTRIBUTOR_PAGE_SIZE,
@@ -369,6 +371,22 @@ export default async function CollectionDetailPage({
     }
   }
 
+  // Sold and held units per option, for Settings (20261213100000): the floor a
+  // quantity edit is checked against, shown beside each row. Its own failure
+  // hides only those figures; the database still enforces the floor.
+  let optionStock: OptionStockView[] = [];
+  if (sellsOptions && collection.status !== "draft" && hasPermission(access, "collection.draft")) {
+    try {
+      optionStock = (await getCollectionOptionStock(await requireCallerContext(), collection.id)).map((row) => ({
+        id: (row.tierId ?? row.itemId)!,
+        sold: row.sold,
+        held: row.held,
+      }));
+    } catch {
+      optionStock = [];
+    }
+  }
+
   // A fundraiser's gallery, for its Settings. Officers read it under RLS.
   const { data: galleryRows } =
     collection.category === "fundraiser"
@@ -423,6 +441,7 @@ export default async function CollectionDetailPage({
       checkInTotals={doorTotals}
       overview={overview}
       optionSales={optionSales}
+      optionStock={optionStock}
       expected={expected}
       payoutAccounts={payoutAccounts}
       payoutAccountsUnderReview={payoutAccountsUnderReview}

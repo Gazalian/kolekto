@@ -10,6 +10,7 @@ import { RichTextField } from "../../../../components/RichTextField.tsx";
 /** collection_tiers.description is at most 500 characters (tierSchema). */
 const DESCRIPTION_MAX_LENGTH = 500;
 import { QUANTITY_RANGES } from "./numeric-input.ts";
+import { canRemoveOption, quantityProblem, stockLine, type OptionStock } from "./option-stock.ts";
 
 /**
  * The options a tiered collection offers.
@@ -36,6 +37,8 @@ export interface TierDraft {
   perOrderLimit?: string;
   /** M7.6 part K: this option's own reference series. "VIP" makes VIP-0001, VIP-0002. */
   codePrefix?: string;
+  /** Off sale: kept, with its history, but not offered (PRD 4.7). Absent on a row never saved. */
+  hidden?: boolean;
 }
 
 export function emptyTier(): TierDraft {
@@ -49,8 +52,9 @@ export function emptyTier(): TierDraft {
  * "Ticket name" and "Add another ticket type", not "Option name" — but the
  * rows are the same `collection_tiers` rows underneath, saved by the same
  * function, and nothing about the data model changes with the word. Settings
- * keeps the neutral "option", which is right for a screen that does not know
- * what it is looking at.
+ * uses the word of the flow the collection was created with (flowKeyFor), so
+ * an organiser edits the same tickets or packages they created; "option" is
+ * left for a collection that came from neither.
  */
 export type TierVocabulary = "option" | "package" | "ticket";
 
@@ -99,11 +103,24 @@ export function TiersEditor({
   onChange,
   disabled = false,
   vocabulary = "option",
+  published = false,
+  stock = {},
+  priceLocked = false,
 }: {
   tiers: TierDraft[];
   onChange: (tiers: TierDraft[]) => void;
   disabled?: boolean;
   vocabulary?: TierVocabulary;
+  /**
+   * Editing a published collection (20261213100000): each saved row shows
+   * what it has sold, can be taken off sale, and is removable only while
+   * nothing is sold or held. The database enforces every one of these.
+   */
+  published?: boolean;
+  /** Sold and held units by tier id. Only meaningful when `published`. */
+  stock?: Readonly<Record<string, OptionStock>>;
+  /** A saved row's price is read-only: changing a published price needs collection.change_amount. */
+  priceLocked?: boolean;
 }) {
   const words = WORDS[vocabulary];
   const lower = words.one.toLowerCase();
@@ -148,11 +165,22 @@ export function TiersEditor({
       {tiers.map((tier, index) => {
         const isDuplicate = duplicateNames.has(tier.name.trim().toLowerCase());
         const isDuplicatePrefix = duplicatePrefixes.has((tier.codePrefix ?? "").trim().toUpperCase());
+        const saved = published && Boolean(tier.id);
+        const rowStock = saved ? (stock[tier.id!] ?? { sold: 0, held: 0 }) : undefined;
+        const limitProblem = quantityProblem(tier.quantityLimit, rowStock);
         return (
           <div
             key={tier.id ?? index}
             className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] p-3"
           >
+            {saved && rowStock && (
+              <p className="text-xs text-[var(--color-text-muted)]">
+                {tier.hidden ? (
+                  <span className="mr-1 font-medium text-[var(--color-text)]">Off sale ·</span>
+                ) : null}
+                {stockLine(tier.quantityLimit, rowStock)}
+              </p>
+            )}
             {tiers.length > 1 && !disabled && (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--color-text-muted)]">
@@ -192,7 +220,14 @@ export function TiersEditor({
               <AmountField
                 label="Price"
                 value={tier.price}
-                disabled={disabled}
+                disabled={disabled || (saved && priceLocked)}
+                {...(saved
+                  ? {
+                      hint: priceLocked
+                        ? "Changing a published price needs permission to change amounts."
+                        : "A new price applies to new purchases only. Payments already made keep theirs.",
+                    }
+                  : {})}
                 required
                 placeholder="e.g. 20,000"
                 onValueChange={(price) => update(index, { price })}
@@ -216,6 +251,7 @@ export function TiersEditor({
                 range={QUANTITY_RANGES.tierQuantity}
                 value={tier.quantityLimit ?? ""}
                 disabled={disabled}
+                {...(limitProblem ? { error: limitProblem } : {})}
                 onValueChange={(value) => update(index, { quantityLimit: value })}
               />
             </div>
@@ -227,8 +263,9 @@ export function TiersEditor({
               quantities either — only tickets did). A per-order limit on a
               package can therefore never be exceeded or have any visible
               effect, so the control that configures it is not offered here.
-              Tickets and the neutral Settings view keep it: both allow taking
-              more than one of a kind.
+              Tickets and the neutral "option" view keep it: both allow taking
+              more than one of a kind. A value saved earlier is carried through
+              unchanged when the control is not shown.
             */}
             {vocabulary !== "package" && (
               <IntegerField
@@ -252,15 +289,33 @@ export function TiersEditor({
               {...(isDuplicatePrefix ? { error: `Two ${lower}s cannot share a prefix` } : {})}
               onChange={(event) => update(index, { codePrefix: normalisePrefix(event.target.value, { maxLength: 8 }) })}
             />
-            {tiers.length > 1 && !disabled && (
-              <button
-                type="button"
-                className="self-start text-xs font-medium text-[var(--color-danger)] hover:underline"
-                onClick={() => onChange(tiers.filter((_, i) => i !== index))}
-              >
-                <Trash2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
-                {words.remove}
-              </button>
+            {!disabled && (saved || tiers.length > 1) && (
+              <div className="flex flex-wrap items-center gap-4">
+                {saved && (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-[var(--color-primary)] hover:underline"
+                    onClick={() => update(index, { hidden: !tier.hidden })}
+                  >
+                    {tier.hidden ? "Put back on sale" : "Stop selling"}
+                  </button>
+                )}
+                {tiers.length > 1 && canRemoveOption(rowStock) && (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-[var(--color-danger)] hover:underline"
+                    onClick={() => onChange(tiers.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
+                    {words.remove}
+                  </button>
+                )}
+                {saved && !canRemoveOption(rowStock) && (
+                  <span className="text-xs text-[var(--color-text-muted)]">
+                    Bought before, so it stays in your records. Stop selling it to take it off the page.
+                  </span>
+                )}
+              </div>
             )}
           </div>
         );
