@@ -170,58 +170,90 @@ export function RecentActivity({
   );
 }
 
-/** Every payment and withdrawal, filtered and paged by the database. */
+/**
+ * The payment filters the Payments view offers. The database's "all" also
+ * returns withdrawals, so it is not offered here: each view shows one kind of
+ * record and nothing appears in two places.
+ */
+const PAYMENT_FILTERS = ACTIVITY_FILTERS.filter(
+  (option): option is (typeof ACTIVITY_FILTERS)[number] & { key: "successful" | "pending" | "failed" } =>
+    option.key === "successful" || option.key === "pending" || option.key === "failed",
+);
+
+const EMPTY_TEXT: Record<"successful" | "pending" | "failed" | "withdrawals", string> = {
+  successful: "No payments received yet. Share the collection link to start receiving contributions.",
+  pending: "No payments are waiting for confirmation.",
+  failed: "No failed payments.",
+  withdrawals: "No withdrawals yet. Money you withdraw from the Overview appears here with its status.",
+};
+
+/**
+ * One kind of activity, filtered and paged by the database: payments (with
+ * Received / Pending / Failed), or withdrawals (every status, newest first).
+ */
 export function PaymentActivity({
   slug,
   collectionSlug,
-  showWithdrawals,
+  view,
 }: {
   slug: string;
   collectionSlug: string;
-  /** Withdrawals need balance.view; without it the filter is not offered. */
-  showWithdrawals: boolean;
+  /** Withdrawals need balance.view; the caller only offers that view with it. */
+  view: "payments" | "withdrawals";
 }) {
-  const [filter, setFilter] = useState<ActivityFilterKey>("all");
+  const [paymentFilter, setPaymentFilter] = useState<"successful" | "pending" | "failed">("successful");
+  const filter: ActivityFilterKey = view === "withdrawals" ? "withdrawals" : paymentFilter;
   const { rows, total, loaded, error, isPending, load } = useActivity(slug, collectionSlug, filter, 25);
   const [open, setOpen] = useState<ActivityRowView | null>(null);
-  const filters = ACTIVITY_FILTERS.filter((option) => showWithdrawals || option.key !== "withdrawals");
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex gap-1 overflow-x-auto pb-1 [contain:inline-size]" role="group" aria-label="Filter activity">
-        {filters.map((option) => (
-          <button
-            key={option.key}
-            type="button"
-            aria-pressed={filter === option.key}
-            onClick={() => setFilter(option.key)}
-            className={
-              filter === option.key
-                ? "shrink-0 rounded-full border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-fg)]"
-                : "shrink-0 rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-            }
-          >
-            {option.label}
+      {view === "payments" && (
+        <div className="flex gap-1 overflow-x-auto pb-1 [contain:inline-size]" role="group" aria-label="Filter payments">
+          {PAYMENT_FILTERS.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              aria-pressed={paymentFilter === option.key}
+              onClick={() => setPaymentFilter(option.key)}
+              className={
+                paymentFilter === option.key
+                  ? "shrink-0 rounded-full border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-fg)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+                  : "shrink-0 rounded-full border border-[var(--color-border)] px-3 py-1 text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
+              }
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <Banner tone="danger">
+          {error}{" "}
+          <button type="button" className="underline" onClick={() => load(0)}>
+            Try again
           </button>
-        ))}
-      </div>
-      {error && <Banner tone="danger">{error}</Banner>}
+        </Banner>
+      )}
       {!loaded && !error ? (
         <div className="flex justify-center py-6">
-          <Spinner label="Loading activity" />
+          <Spinner label={view === "withdrawals" ? "Loading withdrawals" : "Loading payments"} />
         </div>
-      ) : rows.length === 0 ? (
-        <p className="py-4 text-sm text-[var(--color-text-muted)]">
-          {filter === "all" ? "Nothing has happened yet." : "Nothing matches this filter."}
-        </p>
+      ) : !loaded ? null : rows.length === 0 ? (
+        <p className="py-4 text-sm text-[var(--color-text-muted)]">{EMPTY_TEXT[filter as keyof typeof EMPTY_TEXT]}</p>
       ) : (
         <>
           <ActivityRows rows={rows} onOpen={setOpen} />
-          {rows.length < total && (
-            <Button variant="secondary" size="sm" className="self-start" loading={isPending} onClick={() => load(rows.length)}>
-              Show more ({(total - rows.length).toLocaleString()} older)
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-muted)]">
+            <span>
+              Showing {rows.length.toLocaleString()} of {total.toLocaleString()}
+            </span>
+            {rows.length < total && (
+              <Button variant="secondary" size="sm" loading={isPending} onClick={() => load(rows.length)}>
+                Show more ({(total - rows.length).toLocaleString()} older)
+              </Button>
+            )}
+          </div>
         </>
       )}
       {open && <ActivityDetailDialog row={open} onClose={() => setOpen(null)} />}

@@ -8,7 +8,11 @@ import {
   defaultContributorExportKeys,
   describeLines,
   nairaText,
+  primaryIdentifier,
+  purchaseSummary,
+  receiptLinks,
   toContributorView,
+  watDateTime,
   type ContributorFieldDef,
 } from "./contributor-register.ts";
 
@@ -163,5 +167,87 @@ describe("contributorCsvColumns", () => {
     const columns = contributorCsvColumns(["name", "person_payments"], available, fmt);
     const csv = toCsv(columns, [row({ contributionId: "a" }), row({ contributionId: "b" })]);
     expect(csv.trimEnd().split("\r\n")).toHaveLength(3);
+  });
+});
+
+describe("purchaseSummary", () => {
+  it("is null for a fixed or open amount: no lines, no invented quantity", () => {
+    expect(purchaseSummary([], { isEvent: false })).toBeNull();
+  });
+
+  it("names a tier with its units", () => {
+    expect(purchaseSummary([{ kind: "tier", name: "Premium Package", quantity: 3 }], { isEvent: false })).toBe(
+      "Premium Package · 3 units",
+    );
+    expect(purchaseSummary([{ kind: "tier", name: "Basic", quantity: 1 }], { isEvent: false })).toBe("Basic · 1 unit");
+  });
+
+  it("calls an event's tiers tickets, one entry per ticket type", () => {
+    expect(
+      purchaseSummary(
+        [
+          { kind: "tier", name: "VIP", quantity: 2 },
+          { kind: "tier", name: "Regular", quantity: 1 },
+        ],
+        { isEvent: true },
+      ),
+    ).toBe("VIP · 2 tickets, Regular · 1 ticket");
+  });
+
+  it("lists items with a multiplier only when more than one", () => {
+    expect(
+      purchaseSummary(
+        [
+          { kind: "item", name: "Jersey", quantity: 2 },
+          { kind: "item", name: "Cap", quantity: 1 },
+        ],
+        { isEvent: false },
+      ),
+    ).toBe("Jersey × 2, Cap");
+  });
+
+  it("never shows a blank name", () => {
+    expect(purchaseSummary([{ kind: "tier", name: null, quantity: 1 }], { isEvent: false })).toBe("Option · 1 unit");
+  });
+});
+
+describe("primaryIdentifier", () => {
+  it("prefers a saved member's Member ID", () => {
+    expect(primaryIdentifier(FIELDS, { memberCode: "M-0042", answers: { matric: "U19/123" } })).toEqual({
+      label: "Member ID",
+      value: "M-0042",
+    });
+  });
+
+  it("otherwise uses the organiser's first answered question, in their order", () => {
+    // matric has sort_order 0, level 1.
+    expect(primaryIdentifier(FIELDS, { memberCode: null, answers: { level: "300", matric: "U19/123" } })).toEqual({
+      label: "Matric number",
+      value: "U19/123",
+    });
+    expect(primaryIdentifier(FIELDS, { memberCode: null, answers: { level: "300", matric: "  " } })).toEqual({
+      label: "Level",
+      value: "300",
+    });
+  });
+
+  it("does not promote an answer to a removed question, and is null with nothing to show", () => {
+    expect(primaryIdentifier(FIELDS, { memberCode: null, answers: { old_question: "x" } })).toBeNull();
+    expect(primaryIdentifier([], { memberCode: null, answers: {} })).toBeNull();
+  });
+});
+
+describe("watDateTime", () => {
+  it("is Lagos time whatever the machine's zone", () => {
+    expect(watDateTime("2026-12-09T13:05:00Z")).toBe("9 Dec 2026, 14:05 WAT");
+  });
+});
+
+describe("receiptLinks", () => {
+  it("builds the payer's receipt page and PDF paths", () => {
+    expect(receiptLinks("uni-club", "dues-2026", "KLK-01ARZ3NDEKTSV4RRFFQ69G5FAV")).toEqual({
+      page: "/uni-club/dues-2026/payment/receipt?reference=KLK-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      pdf: "/uni-club/dues-2026/payment/receipt/pdf?reference=KLK-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    });
   });
 });

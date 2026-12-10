@@ -37,6 +37,7 @@ import {
   type OverviewView,
 } from "./contributor-register.ts";
 import { DOOR_PAGE_SIZE, ROLL_PAGE_SIZE } from "./roll.ts";
+import { HISTORY_LIMIT } from "./CollectionHistory.tsx";
 import type { ExpectedView, PayoutAccountView } from "./money-view.ts";
 
 export async function generateMetadata({ params }: { params: Promise<{ collectionSlug: string }> }) {
@@ -111,7 +112,7 @@ export default async function CollectionDetailPage({
         .eq("community_id", c.id)
         .eq("object_id", collection.id)
         .order("created_at", { ascending: false })
-        .limit(50),
+        .limit(HISTORY_LIMIT),
       // The groups this collection is for, by name. The rows reference groups
       // rather than copying members, so this is a join rather than a snapshot.
       supabase
