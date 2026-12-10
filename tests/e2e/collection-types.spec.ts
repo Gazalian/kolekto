@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { signInAsNewUser } from "./helpers/auth.ts";
 import { futureEventStart, openPeopleView, openRoll } from "./helpers/collection-detail.ts";
 import { sidebarLink } from "./helpers/nav.ts";
-import { expectPaymentReview } from "./helpers/payments.ts";
+import { expectPaymentReview, purchaseRecord } from "./helpers/payments.ts";
 import { chooseFeeBearer, configureReferences, fillTier, openWizard, walkWizard } from "./helpers/wizard.ts";
 import { forgeFieldOnTheWire, forgeQuantityOnTheWire } from "./helpers/forge.ts";
 import { amountField } from "./helpers/amount.ts";
@@ -306,8 +306,7 @@ test("a ticketed event carries its date and venue, and the venue can still chang
   await contributor.waitForLoadState("networkidle");
   await expect(contributor.getByText("Ostrich Hall, Ilorin")).toBeVisible();
 
-  // A moved venue has to be publishable after the tickets are out. A changed
-  // ticket price does not — that is what stays locked.
+  // A moved venue has to be publishable after the tickets are out.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("Where is it?").fill("Moved to the Banquet Hall");
   await page.getByRole("button", { name: "Save event details" }).click();
@@ -316,6 +315,29 @@ test("a ticketed event carries its date and venue, and the venue can still chang
   await contributor.reload();
   await contributor.waitForLoadState("networkidle");
   await expect(contributor.getByText("Moved to the Banquet Hall")).toBeVisible();
+
+  // 20261213100000: so can a ticket's price and how many exist. Settings is
+  // the creation form's own ticket editor, and what it saves is what the
+  // public page sells. (What a price change never touches is proved in
+  // supabase/tests/105_published_collection_editing.sql.)
+  await expect(page.getByRole("textbox", { name: /^Ticket type name/ }).nth(1)).toHaveValue("VIP");
+  await page.getByRole("textbox", { name: "Price" }).nth(1).fill("18000");
+  await page.getByLabel("How many exist").nth(1).fill("40");
+  await page.getByRole("button", { name: "Save tickets" }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 sold · 40 left of 40")).toBeVisible();
+
+  await contributor.reload();
+  await contributor.waitForLoadState("networkidle");
+  await expect(contributor.getByText("₦18,000").first()).toBeVisible();
+  await expect(contributor.getByText("₦15,000")).toHaveCount(0);
+
+  // Reopening Settings shows what was saved.
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("textbox", { name: "Price" }).nth(1)).toHaveValue("18,000");
+  await expect(page.getByLabel("How many exist").nth(1)).toHaveValue("40");
 
   await anonymous.close();
 });
@@ -487,6 +509,105 @@ test("a file that is not an image is refused before it reaches storage", async (
   await expect(page).toHaveURL(/\/collections\/building-fund-2026/, { timeout: 45_000 });
   await page.waitForLoadState("networkidle");
   await expect(page.locator("img[src*='collection-covers']:not([aria-hidden='true'])")).toHaveCount(0);
+});
+
+test("a sold item is renamed, described, repriced and restocked in Settings, and its purchase is untouched", async ({
+  page,
+  browser,
+}) => {
+  await signInAsNewUser(page, "e2e-types");
+  const communitySlug = await createCommunity(page, `E2E Item Edit ${Date.now()}`);
+
+  await openWizard(page);
+  await walkWizard(page, {
+    flowKey: "items",
+    intent: /^Items/,
+    fill: {
+      basics: async (p) => {
+        await p.getByLabel("What is this catalogue called?").fill("Club Shirts 2026");
+      },
+      items: async (p) => {
+        await p.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Polo");
+        await p.getByLabel("Price").first().fill("8000");
+        await p.getByLabel("How many are available").first().fill("10");
+      },
+    },
+  });
+  await expect(page).toHaveURL(/\/collections\/club-shirts-2026/, { timeout: 45_000 });
+  await page.waitForLoadState("networkidle");
+  await publish(page);
+
+  // A purchase first: 2 × Polo at ₦8,000, paid signed out through the local
+  // fake checkout (KOLEKTO_ENV=local), so there is history for the edit to
+  // leave alone.
+  const anonymous = await browser.newContext();
+  const buyer = await anonymous.newPage();
+  await buyer.goto(`/${communitySlug}/club-shirts-2026`);
+  await buyer.waitForLoadState("networkidle");
+  await buyer.getByRole("button", { name: "Add to order Polo" }).click();
+  await buyer.getByRole("button", { name: "One more Polo" }).click();
+  await buyer.getByLabel("Full name").fill("Ada Obi");
+  await buyer.getByLabel("Email address").fill("contributor@example.test");
+  await buyer.getByLabel("Phone number").fill("+2348011112222");
+  await buyer.getByRole("button", { name: "Continue" }).click();
+  const review = await expectPaymentReview(buyer, { contributorName: "Ada Obi", contribution: "₦16,000" });
+  await buyer.getByRole("button", { name: `Pay ${review.total}`, exact: true }).click();
+  await expect(buyer).toHaveURL(/\/payment\/fake-checkout\?reference=KLK-[0-9A-Z]{26}$/);
+  const reference = new URL(buyer.url()).searchParams.get("reference")!;
+  await buyer.getByRole("button", { name: "Pay successfully" }).click();
+  await expect(buyer.getByRole("heading", { name: "Received", exact: true })).toBeVisible();
+
+  const before = (await purchaseRecord(reference)) as {
+    attempt: { status: string };
+    contribution_lines: { quantity: number; unit: string; amount: string }[];
+  };
+  expect(before.attempt.status).toBe("completed");
+  expect(before.contribution_lines).toEqual([expect.objectContaining({ quantity: 2, unit: "800000", amount: "1600000" })]);
+
+  // Settings is the creation form's own item editor, showing what has sold.
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByText("2 sold · 8 left of 10")).toBeVisible();
+
+  // A quantity below what has sold is explained, not silently accepted.
+  const quantity = page.getByLabel("How many are available").first();
+  await quantity.fill("1");
+  await expect(page.getByText("At least 2: that many have already been sold.")).toBeVisible();
+
+  await page.getByRole("textbox", { name: /^Item( [*])?$/ }).first().fill("Polo Shirt");
+  await page.getByLabel("Description", { exact: true }).first().fill("Embroidered club crest");
+  await page.getByLabel("Price").first().fill("9500");
+  await quantity.fill("25");
+  await page.getByRole("button", { name: "Save items" }).click();
+  await expect(page.getByText("Items saved.")).toBeVisible();
+  await expect(page.getByText("2 sold · 23 left of 25")).toBeVisible();
+
+  // Reopened, Settings shows what was saved.
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ })).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: /^Item( [*])?$/ }).first()).toHaveValue("Polo Shirt");
+  // The description is a rich-text field (contenteditable), so its text, not a value.
+  await expect(page.getByLabel("Description", { exact: true }).first()).toContainText("Embroidered club crest");
+  await expect(page.getByLabel("Price").first()).toHaveValue("9,500");
+  await expect(page.getByLabel("How many are available").first()).toHaveValue("25");
+
+  // The public page sells the edited item.
+  await buyer.goto(`/${communitySlug}/club-shirts-2026`);
+  await buyer.waitForLoadState("networkidle");
+  await expect(buyer.getByRole("button", { name: "Add to order Polo Shirt" })).toBeVisible();
+  await expect(buyer.getByText("Embroidered club crest")).toBeVisible();
+  await expect(buyer.getByText("₦9,500").first()).toBeVisible();
+  await expect(buyer.getByText("₦8,000")).toHaveCount(0);
+
+  // And the purchase made before the edit is exactly as it was: the attempt,
+  // its frozen lines at ₦8,000, the contribution, the reservations and the
+  // capture and fee journals.
+  expect(await purchaseRecord(reference)).toEqual(before);
+
+  await anonymous.close();
 });
 
 test("an item's own image uploads, shows on the public page, and can be replaced", async ({ page, browser }) => {

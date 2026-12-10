@@ -22,6 +22,13 @@ begin;
 set local search_path to extensions, public, app, pg_catalog;
 select plan(74);
 
+-- Email deliveries that exist before this file writes anything. The worker's
+-- integration tests (apps/worker/test/integration) commit real delivery rows
+-- to a shared itest database and deliberately leave them in place, so E64
+-- proves "this file created none" against this count, not against zero.
+create temporary table tmp_email_deliveries_before as
+  select count(*)::int as n from public.notification_deliveries where channel = 'email';
+
 
 -- ── Fixtures ─────────────────────────────────────────────────────────────────
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -387,8 +394,9 @@ select is(
   '{"keep":"yes","outer":{"list":[{}]}}'::jsonb,
   'E: the recursive, case-insensitive payload protection still strips nested banned keys'
 );
-select is((select count(*)::int from public.notification_deliveries where channel = 'email'), 0,
-  'E: no email delivery row exists. P3 writes none, and the trigger cannot create deliveries at all');
+select is((select count(*)::int from public.notification_deliveries where channel = 'email'),
+  (select n from tmp_email_deliveries_before),
+  'E: no email delivery row was created. P3 writes none, and the trigger cannot create deliveries at all');
 select ok(
   (select prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'app.enqueue_notification_on_audit()'::regprocedure)
   and not has_function_privilege('authenticated', 'app.enqueue_notification_on_audit()', 'EXECUTE')

@@ -43,7 +43,7 @@ import { ExportPanel } from "./ExportPanel.tsx";
 import type { ExportFieldChoice } from "./export-fields.ts";
 import type { RollCounts } from "./roll.ts";
 import { CodeSettingsPanel } from "./CodeSettingsPanel.tsx";
-import { SettingsPanel } from "./SettingsPanel.tsx";
+import { SettingsPanel, type OptionStockView } from "./SettingsPanel.tsx";
 import { FinancialOverview } from "./FinancialOverview.tsx";
 import { OptionSales } from "./OptionSales.tsx";
 import { buildOptionSales, type OptionSalesInput } from "./option-sales.ts";
@@ -163,6 +163,7 @@ export function CollectionDetailClient({
   checkInTotals,
   overview,
   optionSales,
+  optionStock = [],
   expected,
   payoutAccounts,
   payoutAccountsUnderReview,
@@ -199,6 +200,8 @@ export function CollectionDetailClient({
   overview: OverviewView | null;
   /** Units sold per tier or item (applied contributions); null when not read or not a tier/item collection. */
   optionSales: OptionSalesInput[] | null;
+  /** Sold and held units per tier or item, for Settings. Empty on a draft or without collection.draft. */
+  optionStock?: OptionStockView[];
   /** Who is expected to pay and what they still owe; null when this collection has no expected list. */
   expected: ExpectedView | null;
   /** This officer's verified payout accounts (masked); null when they could not be read. */
@@ -549,6 +552,7 @@ export function CollectionDetailClient({
             canEdit={permissions.canEdit}
             canChangeAmount={permissions.canChangeAmount === true}
             galleryUrls={galleryUrls}
+            optionStock={optionStock}
           />
         </div>
       ) : (

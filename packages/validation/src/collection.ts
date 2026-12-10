@@ -254,6 +254,8 @@ export const tierSchema = z.object({
     .trim()
     .regex(/^[A-Za-z0-9]{1,8}$/, "A code prefix is up to 8 letters or digits")
     .optional(),
+  /** Off sale. Absent keeps whatever is stored (20261213100000), so re-saving never puts an option back on sale. */
+  hidden: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
 });
 
@@ -539,6 +541,8 @@ export const collectionItemSchema = z.object({
     .optional(),
   /** Set only by the upload action, which returns a URL already scoped to this collection — never typed in by hand. */
   imageUrl: z.string().trim().url().max(500).optional(),
+  /** Off sale. Absent keeps whatever is stored (20261213100000), so re-saving never puts an item back on sale. */
+  hidden: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
 });
 
