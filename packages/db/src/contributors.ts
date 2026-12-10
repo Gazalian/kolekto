@@ -83,6 +83,73 @@ export async function getCollectionFinancialOverview(
   };
 }
 
+/**
+ * What one tier or item has sold: the sum of its lines on applied
+ * contributions. Exactly one of `tierId` / `itemId` is set.
+ */
+export interface CollectionOptionSales {
+  tierId: string | null;
+  itemId: string | null;
+  /** Σ quantity — units, not payments. */
+  unitsSold: number;
+  /** Applied contributions that bought it (one line per option per payment). */
+  paymentCount: number;
+  /** Σ line amount: units × the price paid at the time, gross, before fees. */
+  amountKobo: bigint;
+}
+
+interface OptionSalesDbRow {
+  tier_id: string | null;
+  item_id: string | null;
+  units_sold: number;
+  payment_count: number;
+  amount_kobo: string;
+}
+
+/**
+ * Units sold per tier or item, from `contribution_lines` on applied
+ * contributions only. Failed, abandoned, pending and under-review attempts
+ * have no contribution row (a contribution is written once per captured
+ * attempt), so they cannot appear; `contribution_status` has no refunded or
+ * reversed value yet (D-31). Matched by id, never by name.
+ *
+ * Runs on the caller's transaction so a test can seed and read in one
+ * rolled-back transaction. Row-level security decides what is visible: both
+ * tables admit only officers holding transaction.view on the collection, so
+ * anyone else reads no rows rather than an error.
+ */
+export async function selectCollectionOptionSales(
+  tx: TransactionSql,
+  collectionId: string,
+): Promise<CollectionOptionSales[]> {
+  const rows = await tx<OptionSalesDbRow[]>`
+    select
+      l.tier_id,
+      l.item_id,
+      sum(l.quantity)::integer                   as units_sold,
+      count(distinct l.contribution_id)::integer as payment_count,
+      sum(l.amount_kobo)::text                   as amount_kobo
+    from public.contribution_lines l
+    join public.contributions c on c.id = l.contribution_id
+    where c.collection_id = ${collectionId}
+      and c.status = 'applied'
+    group by l.tier_id, l.item_id`;
+  return rows.map((row) => ({
+    tierId: row.tier_id,
+    itemId: row.item_id,
+    unitsSold: row.units_sold,
+    paymentCount: row.payment_count,
+    amountKobo: BigInt(row.amount_kobo),
+  }));
+}
+
+export async function getCollectionOptionSales(
+  caller: CallerContext,
+  collectionId: string,
+): Promise<CollectionOptionSales[]> {
+  return call(caller, (tx) => selectCollectionOptionSales(tx, collectionId));
+}
+
 export interface ContributionLine {
   kind: "tier" | "item";
   name: string | null;
