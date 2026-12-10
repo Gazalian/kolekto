@@ -1,12 +1,21 @@
 "use client";
 
-import type { Community, CommunityNoticeStatus, CommunityNotificationSettings, CommunityOfficial, OfficerInvitation } from "@kolekto/db";
+import type {
+  Community,
+  CommunityNoticeStatus,
+  CommunityNotificationSettings,
+  CommunityOfficial,
+  OfficerInvitation,
+  OwnershipSuccessorCandidate,
+  PendingOwnershipSuccession,
+} from "@kolekto/db";
 import { Banner, Button, CheckboxField, TextField } from "@kolekto/ui";
 import { type ReactNode, useState, useTransition } from "react";
 import { updateCommunityProfileAction } from "./actions.ts";
 import type { ApproverChoice, ApproverPanelState } from "./approver-view.ts";
 import { CommunityLogoUploader } from "./CommunityLogoUploader.tsx";
 import { NotificationSettings } from "./NotificationSettings.tsx";
+import type { ResignMode } from "./succession-view.ts";
 import { TeamSection } from "./TeamSection.tsx";
 import { WithdrawalApprovers } from "./WithdrawalApprovers.tsx";
 
@@ -39,6 +48,13 @@ interface Props {
   approverError: string | null;
   /** Owner only: every current officer, as "Name — Office", for the notification contact. */
   contactChoices: ApproverChoice[];
+  /** 20261212100000: the pending ownership hand-over (owners and the successor only). */
+  succession: PendingOwnershipSuccession | null;
+  /** The last owner's successor choices (empty otherwise). */
+  successorCandidates: OwnershipSuccessorCandidate[];
+  successionError: string | null;
+  /** How an owner's own Resign works: directly, through a successor, or not while a hand-over waits. */
+  ownerResignMode: ResignMode;
   /** The public page status (all officers) and switch (community.manage_public_page). */
   publicPage: ReactNode;
 }
@@ -207,6 +223,11 @@ function TeamTab(props: Props) {
       canInviteOwners={props.canInviteOwners}
       canRemoveOwner={props.canRemoveOwner}
       isOwner={isOwner}
+      communityName={community.name}
+      succession={props.succession}
+      successorCandidates={props.successorCandidates}
+      successionError={props.successionError}
+      ownerResignMode={props.ownerResignMode}
       approverSection={(openInvite) =>
         !community.is_personal && (isOwner || mayDecideApproverChange) ? (
           <WithdrawalApprovers

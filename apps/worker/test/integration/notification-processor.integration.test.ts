@@ -725,5 +725,143 @@ describe("the processor against the real database", () => {
       await sql.end({ timeout: 2 });
     }
   });
+
+  it("20261212100000/100100/100200: an ownership hand-over tells the successor when offered, the outgoing owner when declined, the new owner when done and the outgoing owner by the term-end notice, once each; the new owner can no longer be second approver", async () => {
+    const sql = connectVerified(gate.verified(), { max: 1 });
+    const evidence: Record<string, unknown> = {};
+    const OUTGOING = scope.uuid();
+    const SUCCESSOR = scope.uuid();
+    const BYSTANDER = scope.uuid();
+    const OUTSIDER = scope.uuid();
+    const COMMUNITY = scope.uuid();
+    const SUCCESSOR_EMAIL = scope.address();
+    try {
+      await inRollback(sql, async (tx: Tx) => {
+        const people: [string, string][] = [
+          [OUTGOING, "Hand Outgoing"],
+          [SUCCESSOR, "Hand Successor"],
+          [BYSTANDER, "Hand Bystander"],
+          [OUTSIDER, "Hand Outsider"],
+        ];
+        const emails = new Map(people.map(([id]) => [id, id === SUCCESSOR ? SUCCESSOR_EMAIL : scope.address()]));
+        for (const [id, name] of people) {
+          await tx`insert into auth.users (id, instance_id, aud, role, email, email_confirmed_at)
+            values (${id}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${emails.get(id)!}, now())`;
+          await tx`insert into public.users (id, full_name, email) values (${id}, ${name}, ${emails.get(id)!})
+            on conflict (id) do update set full_name = excluded.full_name`;
+        }
+        await tx`insert into public.communities (id, slug, name, type, is_personal, created_by)
+          values (${COMMUNITY}, ${scope.slug()}, 'ITest Hand-over', 'social_group', false, ${OUTGOING})`;
+        await tx`insert into public.officer_terms (community_id, user_id, role, title, actor_name_snapshot, start_reason) values
+          (${COMMUNITY}, ${OUTGOING}, 'owner', 'Chair', 'Hand Outgoing', 'created'),
+          (${COMMUNITY}, ${SUCCESSOR}, 'official', 'Treasurer', 'Hand Successor', 'invited'),
+          (${COMMUNITY}, ${BYSTANDER}, 'official', 'Clerk', 'Hand Bystander', 'invited')`;
+        // 20261212100200: the successor holds the second-approval permission, so
+        // before the hand-over they may be designated second approver.
+        await tx`insert into public.officer_permission_grants (community_id, officer_term_id, permission, granted_by)
+          select community_id, id, 'withdrawal.second_approve', ${OUTGOING} from public.officer_terms
+          where community_id = ${COMMUNITY} and user_id = ${SUCCESSOR}`;
+        const successorDesignatable = async () =>
+          first(await tx<{ ok: boolean }[]>`select app.second_approver_designatable(${COMMUNITY}::uuid, ${SUCCESSOR}::uuid) as ok`).ok;
+        assert.equal(await successorDesignatable(), true, "before the hand-over the successor may be designated second approver");
+
+        const as = async <T>(uid: string, fn: () => Promise<T>): Promise<T> => {
+          await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: "authenticated" })}, true)`;
+          await tx`set local role authenticated`;
+          try {
+            return await fn();
+          } finally {
+            await tx`reset role`;
+          }
+        };
+
+        // ── real succession under real roles: offered, declined, offered again, accepted
+        const declinedId = first(
+          await as(OUTGOING, () => tx<{ id: string }[]>`select app.nominate_ownership_successor(${COMMUNITY}::uuid, ${SUCCESSOR}::uuid) as id`),
+        ).id;
+        await as(SUCCESSOR, () => tx`select app.respond_ownership_succession(${declinedId}::uuid, false)`);
+        const successionId = first(
+          await as(OUTGOING, () => tx<{ id: string }[]>`select app.nominate_ownership_successor(${COMMUNITY}::uuid, ${SUCCESSOR}::uuid) as id`),
+        ).id;
+        assert.notEqual(successionId, declinedId, "after a decline the owner asks again");
+        await as(SUCCESSOR, () => tx`select app.respond_ownership_succession(${successionId}::uuid, true)`);
+        const designatableAfter = await successorDesignatable();
+        evidence["successorDesignatableAfter"] = designatableAfter;
+        assert.equal(designatableAfter, false, "once an owner, the successor can never be the second approver (20261212100200)");
+
+        const messages = await tx<{ message: Record<string, unknown> }[]>`
+          select message from pgmq.q_notification_events
+          where message ->> 'community_id' = ${COMMUNITY}
+            and (message ->> 'action' like 'ownership.%' or message ->> 'action' = 'officer_term.end')
+          order by msg_id`;
+        const actions = messages.map((m) => String(m.message["action"]));
+        evidence["queued"] = actions;
+        assert.deepEqual(actions, [
+          "ownership.succession_requested",
+          "ownership.succession_declined",
+          "ownership.succession_requested",
+          "ownership.transferred",
+          "officer_term.end",
+        ]);
+
+        for (const m of messages) {
+          const out = await processNotificationMessage(tx as unknown as postgres.TransactionSql, m.message);
+          assert.equal(out.outcome, "processed", String(m.message["action"]));
+        }
+
+        const deliveries = await tx<{ event_type: string; channel: string; recipient_user_id: string | null; recipient_address: string | null; status: string }[]>`
+          select e.event_type, d.channel::text as channel, d.recipient_user_id, d.recipient_address, d.status::text as status
+          from public.notification_deliveries d join public.notification_events e on e.id = d.notification_event_id
+          where d.community_id = ${COMMUNITY}`;
+        evidence["deliveries"] = deliveries.map((d) => `${d.event_type}:${d.channel}:${d.status}`);
+        const forEvent = (t: string) => deliveries.filter((d) => d.event_type === t);
+        // Two offers (each its own event), one completion: all to the successor.
+        for (const [t, n] of [["ownership.succession_requested", 2], ["ownership.transferred", 1]] as const) {
+          assert.ok(forEvent(t).every((d) => d.recipient_user_id === SUCCESSOR), `${t} goes to the successor only`);
+          assert.equal(forEvent(t).filter((d) => d.channel === "in_app").length, n, `${t}: one in-app notice per event`);
+          const mail = forEvent(t).filter((d) => d.channel === "email");
+          assert.equal(mail.length, n, `${t}: one email per event`);
+          assert.ok(mail.every((d) => d.recipient_address === SUCCESSOR_EMAIL), `${t}: to the confirmed account email`);
+        }
+        const declined = forEvent("ownership.succession_declined");
+        assert.ok(declined.length > 0 && declined.every((d) => d.recipient_user_id === OUTGOING), "the decline goes to the outgoing owner only");
+        assert.equal(declined.filter((d) => d.channel === "in_app").length, 1, "one in-app decline notice");
+        assert.equal(declined.filter((d) => d.channel === "email").length, 1, "one decline email");
+        assert.ok(
+          forEvent("officer_term.end").filter((d) => d.channel === "in_app").every((d) => d.recipient_user_id === OUTGOING)
+            && forEvent("officer_term.end").some((d) => d.recipient_user_id === OUTGOING),
+          "the outgoing owner is told their term ended",
+        );
+        assert.ok(!deliveries.some((d) => d.recipient_user_id === BYSTANDER), "nobody else is told");
+
+        const payload = first(await tx<{ payload: Record<string, unknown> }[]>`
+          select payload from public.notification_events where community_id = ${COMMUNITY} and event_type = 'ownership.transferred'`).payload;
+        assert.equal(payload["outgoing_name"], "Hand Outgoing");
+        assert.equal(payload["successor_name"], "Hand Successor");
+        assert.ok(!JSON.stringify(payload).includes("@"), "no address in the payload");
+
+        // Replay: nothing new.
+        for (const m of messages) await processNotificationMessage(tx as unknown as postgres.TransactionSql, m.message);
+        const again = first(await tx<{ n: number }[]>`
+          select count(*)::int as n from public.notification_deliveries where community_id = ${COMMUNITY}`).n;
+        assert.equal(again, deliveries.length, "replay created no duplicate delivery");
+
+        // A message naming an account outside the community tells nobody.
+        const forged = {
+          ...messages[3]!.message,
+          audit_log_id: scope.uuid(),
+          object_id: scope.uuid(),
+          after_state: { ...(messages[3]!.message["after_state"] as Record<string, unknown>), new_owner_user_id: OUTSIDER },
+        };
+        assert.equal((await processNotificationMessage(tx as unknown as postgres.TransactionSql, forged)).outcome, "processed");
+        const toOutsider = first(await tx<{ n: number }[]>`
+          select count(*)::int as n from public.notification_deliveries where recipient_user_id = ${OUTSIDER}`).n;
+        assert.equal(toOutsider, 0, "an account that never held an office here is never told");
+      });
+      console.log("ownership hand-over integration evidence:", JSON.stringify(evidence));
+    } finally {
+      await sql.end({ timeout: 2 });
+    }
+  });
 });
 

@@ -163,7 +163,7 @@ describe("approverPanelState", () => {
 describe("approverErrorMessage", () => {
   it("explains each refusal without database prose", () => {
     expect(approverErrorMessage("FORBIDDEN")).toMatch(/permission/);
-    expect(approverErrorMessage("WITHDRAWAL_APPROVER_NOT_ELIGIBLE")).toMatch(/current admin or owner/);
+    expect(approverErrorMessage("WITHDRAWAL_APPROVER_NOT_ELIGIBLE")).toMatch(/current admin of this community.*never an owner/);
     expect(approverErrorMessage("WITHDRAWAL_APPROVER_SELF")).toMatch(/cannot choose yourself/);
     expect(approverErrorMessage("WITHDRAWAL_APPROVER_CHANGE_NEEDS_APPROVAL")).toMatch(/request a replacement/);
     expect(approverErrorMessage("SECOND_APPROVER_REQUIRED")).toMatch(/different owner or admin/);
@@ -171,5 +171,81 @@ describe("approverErrorMessage", () => {
     expect(approverErrorMessage("GOVERNANCE_CONTACT_REQUIRED")).toMatch(/notify/);
     expect(approverErrorMessage("CHANGE_PENDING")).toMatch(/already waiting/);
     expect(approverErrorMessage("SOMETHING_ELSE")).toMatch(/could not be changed/);
+    expect(approverErrorMessage("WITHDRAWAL_APPROVER_OWNER")).toMatch(/An owner of the community cannot be its second approver/);
+    expect(approverErrorMessage("WITHDRAWAL_APPROVER_MAIN_OWNER")).toBe(approverErrorMessage("WITHDRAWAL_APPROVER_OWNER"));
+  });
+});
+
+describe("approverPanelState — owners and confirmed email (20261212100000, 20261212100200)", () => {
+  const MAIN = "u-main";
+  // The database reports a sitting approver who is an owner as not eligible (20261212100200).
+  const ownerSitting = designation({ userId: MAIN, fullName: "Amaka Owner", officerRole: "owner", office: "President", eligible: false });
+  const coOwnerSitting = designation({ userId: "co", fullName: "Bola CoOwner", officerRole: "owner", office: "Vice President", eligible: false });
+  const unconfirmedAdmin = designation({ userId: "adm", fullName: "Dayo Admin", officerRole: "admin", office: "Financial Secretary" });
+
+  it("never offers the viewer or anyone the database left out of the candidate list", () => {
+    const s = approverPanelState({
+      history: [],
+      candidates: [candidate({ userId: "adm2", fullName: "Chidi Admin", officerRole: "admin", officerTitle: null })],
+      contact,
+      requests: [],
+      viewerUserId: MAIN,
+      candidatesLoaded: true,
+    });
+    expect(s.choices.map((c) => c.userId)).toEqual(["adm2"]);
+    expect(s.canDesignate).toBe(true);
+  });
+
+  it("an invited co-owner sitting as approver: kept, but shown unable to approve, and a replacement is asked for", () => {
+    const s = approverPanelState({
+      history: [coOwnerSitting],
+      candidates: [candidate({ userId: "adm2" })],
+      contact,
+      requests: [],
+      viewerUserId: MAIN,
+      candidatesLoaded: true,
+    });
+    expect(s.current?.status).toBe("not_eligible");
+    expect(s.hasEffectiveApprover).toBe(false);
+    expect(s.notice).toBe("none_effective");
+    expect(s.current?.statusHelp).toMatch(/now an owner of the community.*cannot approve.*request a replacement/);
+    expect(s.canRequestChange).toBe(true);
+  });
+
+  it("the main owner, or a successor who became owner, sitting as approver reads the same way", () => {
+    const s = approverPanelState({ history: [ownerSitting], candidates: [], contact, requests: [], viewerUserId: "co", candidatesLoaded: true });
+    expect(s.current?.status).toBe("not_eligible");
+    expect(s.hasEffectiveApprover).toBe(false);
+    expect(s.current?.statusHelp).toMatch(/owner cannot be its second approver/);
+  });
+
+  it("an owner sitting as approver cannot request their own replacement from the screen", () => {
+    const s = approverPanelState({ history: [coOwnerSitting], candidates: [candidate({ userId: "adm2" })], contact, requests: [], viewerUserId: "co", candidatesLoaded: true });
+    expect(s.canRequestChange).toBe(false);
+    expect(s.requestBlockedReason).toMatch(/another owner must request your replacement/);
+  });
+
+  it("flags a non-owner approver the owner's candidate list omits (email not confirmed), without calling them unable to approve", () => {
+    const s = approverPanelState({ history: [unconfirmedAdmin], candidates: [], contact, requests: [], viewerUserId: "co", candidatesLoaded: true });
+    expect(s.current?.status).toBe("active");
+    expect(s.hasEffectiveApprover).toBe(true);
+    expect(s.current?.statusHelp).toMatch(/can still approve withdrawals.*confirmed email.*Request a replacement/);
+  });
+
+  it("does not flag when the candidate list was not loaded (an admin deciding requests)", () => {
+    const s = approverPanelState({ history: [unconfirmedAdmin], candidates: [], contact, requests: [], viewerUserId: "admin" });
+    expect(s.current?.statusHelp).toBeNull();
+  });
+
+  it("does not flag an approver who is still a candidate", () => {
+    const s = approverPanelState({
+      history: [designation({ userId: "co" })],
+      candidates: [candidate({ userId: "co", designated: true })],
+      contact,
+      requests: [],
+      viewerUserId: MAIN,
+      candidatesLoaded: true,
+    });
+    expect(s.current?.statusHelp).toBeNull();
   });
 });

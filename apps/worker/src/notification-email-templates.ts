@@ -80,6 +80,9 @@ const TEMPLATE_EVENT_TYPES = [
   "officer.access_changed",
   "officer.grant_permission",
   "officer.revoke_permission",
+  "ownership.succession_requested",
+  "ownership.transferred",
+  "ownership.succession_declined",
 ] as const;
 
 /** Collection announcements: these must link to the collection, so they never fall back to the placeholder. */
@@ -151,6 +154,10 @@ function renderTemplateBody(ctx: EventContext): RenderedEmail | null {
     case "officer.grant_permission":
     case "officer.revoke_permission":
       return renderAccessChange(ctx);
+    case "ownership.succession_requested":
+    case "ownership.transferred":
+    case "ownership.succession_declined":
+      return renderOwnershipChange(ctx);
   }
 }
 
@@ -365,6 +372,69 @@ function renderApproverChange(ctx: EventContext): RenderedEmail {
       `<p style="margin:0 0 16px;">You are receiving this because you are this community's notification contact for second-approver changes. If you did not expect this change, raise it with your community's owners.</p>` +
       (link
         ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">See the details</a></p>`
+        : ""),
+  );
+
+  return { subject, text, html };
+}
+
+// ── Ownership succession (20261212100000) ───────────────────────────────────
+
+/**
+ * Offered: to the nominated successor, asking them to accept or decline in
+ * Settings. Completed: to the new owner. Names only.
+ */
+function renderOwnershipChange(ctx: EventContext): RenderedEmail {
+  const p = ctx.payload;
+  const communityName = str(p, "community_name") || "your community";
+  const outgoing = str(p, "outgoing_name") || "The owner";
+  const link = communitySettingsUrl(ctx.appBaseUrl, str(p, "community_slug"));
+  const offered = ctx.eventType === "ownership.succession_requested";
+  // 20261212100100: told to the outgoing owner, who is still the owner.
+  if (ctx.eventType === "ownership.succession_declined") {
+    const successor = str(p, "successor_name") || "The person you chose";
+    const subject = `${communityName}: your hand-over request was declined`;
+    const lead = `${successor} has declined to take over as owner of ${communityName}. Nothing has changed: you are still the owner.`;
+    const follow = "To leave the community, choose another successor in the community's settings.";
+    const text = [lead, "", follow, ...(link ? ["", `Open settings: ${link}`] : []), "", "— Kolekto", "", "This is an automated message. Please do not reply."].join("\n");
+    const eLink = link ? escapeHtml(link) : "";
+    const html = emailLayout(
+      subject,
+      `<p style="margin:0 0 16px;">${escapeHtml(lead)}</p>` +
+        `<p style="margin:0 0 16px;">${escapeHtml(follow)}</p>` +
+        (link
+          ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">Open settings</a></p>`
+          : ""),
+    );
+    return { subject, text, html };
+  }
+
+  const subject = offered ? `${communityName}: you have been asked to take over as owner` : `${communityName}: you are now the owner`;
+  const lead = offered
+    ? `${outgoing} has asked you to take over as owner of ${communityName}. Nothing changes until you accept: open the community's settings to accept or decline.`
+    : `You are now the owner of ${communityName}. ${outgoing} has handed over ownership and no longer holds any owner powers.`;
+  const follow = offered
+    ? "As owner you would be responsible for managing the community and its administrative permissions. If you did not expect this, decline it."
+    : "You hold every owner responsibility and permission. Review the team and the withdrawal second approver in the community's settings.";
+
+  const text = [
+    lead,
+    "",
+    follow,
+    ...(link ? ["", `${offered ? "Accept or decline" : "Open settings"}: ${link}`] : []),
+    "",
+    "— Kolekto",
+    "",
+    "This is an automated message. Please do not reply.",
+  ].join("\n");
+
+  const eLink = link ? escapeHtml(link) : "";
+  const html = emailLayout(
+    subject,
+    `<p style="margin:0 0 16px;">${escapeHtml(lead)}</p>` +
+      `<p style="margin:0 0 16px;">${escapeHtml(follow)}</p>` +
+      (link
+        ? `<p style="margin:24px 0;"><a href="${eLink}" style="display:inline-block;padding:12px 20px;background-color:#047857;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:700;">${offered ? "Accept or decline" : "Open settings"}</a></p>`
         : ""),
   );
 

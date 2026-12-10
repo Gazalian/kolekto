@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { cn } from "../cn.ts";
 
 export interface DialogProps {
@@ -19,6 +19,10 @@ export interface DialogProps {
  */
 export function Dialog({ open, onClose, title, description, children, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Per-instance ids: a page with several dialogs must not have them all named
+  // by whichever title comes first in the document.
+  const titleId = useId();
+  const descriptionId = useId();
 
   useEffect(() => {
     const node = ref.current;
@@ -32,8 +36,8 @@ export function Dialog({ open, onClose, title, description, children, className 
       ref={ref}
       onClose={onClose}
       onCancel={onClose}
-      aria-labelledby="dialog-title"
-      aria-describedby={description ? "dialog-description" : undefined}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       className={cn(
         // Phones: a bottom sheet (full width, rounded top). sm and up: centred dialog.
         "mx-0 mb-0 mt-auto w-full max-w-none rounded-t-[var(--radius-xl)] border border-[var(--color-border)]",
@@ -48,11 +52,11 @@ export function Dialog({ open, onClose, title, description, children, className 
     >
       <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] px-5 py-4">
         <div>
-          <h2 id="dialog-title" className="text-lg font-semibold leading-[26px]">
+          <h2 id={titleId} className="text-lg font-semibold leading-[26px]">
             {title}
           </h2>
           {description && (
-            <p id="dialog-description" className="mt-0.5 text-sm text-[var(--color-text-muted)]">
+            <p id={descriptionId} className="mt-0.5 text-sm text-[var(--color-text-muted)]">
               {description}
             </p>
           )}

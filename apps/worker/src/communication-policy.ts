@@ -113,8 +113,9 @@ export const CURRENT_CAPABILITIES: PolicyCapabilities = Object.freeze({
  *                         second-approver changes (20261207100100), at their
  *                         confirmed account email, via app.evaluate_actor_email
  *   access_subject      — the official whose own access changed
- *                         (20261209100000), at their confirmed account email,
- *                         via app.evaluate_actor_email
+ *                         (20261209100000), or the person an ownership
+ *                         hand-over names (20261212100000), at their confirmed
+ *                         account email, via app.evaluate_actor_email
  *   none                — this event never produces an email row (a product
  *                         rule, e.g. R-E3: no rejection mail; R1: no joiner mail)
  */
@@ -160,6 +161,12 @@ const EVENT_POLICIES: Readonly<Record<string, EventPolicy>> = Object.freeze({
   "officer.access_changed": { category: "essential", emailFanout: "access_subject" },
   "officer.grant_permission": { category: "essential", emailFanout: "access_subject" },
   "officer.revoke_permission": { category: "essential", emailFanout: "access_subject" },
+  // A. Essential: ownership is being handed over (20261212100000). Offered →
+  // the nominated successor; completed → the new owner.
+  "ownership.succession_requested": { category: "essential", emailFanout: "access_subject" },
+  "ownership.transferred": { category: "essential", emailFanout: "access_subject" },
+  // 20261212100100: declined → the outgoing owner, who is still the owner.
+  "ownership.succession_declined": { category: "essential", emailFanout: "access_subject" },
 
   // B. Community operational. Neutral: none of these says what anyone owes.
   "collection.publish": { category: "community_operational", emailFanout: "per_audience_member", topic: "announcement" },

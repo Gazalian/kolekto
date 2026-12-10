@@ -204,6 +204,9 @@ describe("event classification", () => {
     "officer.access_changed": { category: "essential", fanout: "access_subject" },
     "officer.grant_permission": { category: "essential", fanout: "access_subject" },
     "officer.revoke_permission": { category: "essential", fanout: "access_subject" },
+    "ownership.succession_requested": { category: "essential", fanout: "access_subject" },
+    "ownership.transferred": { category: "essential", fanout: "access_subject" },
+    "ownership.succession_declined": { category: "essential", fanout: "access_subject" },
   };
 
   for (const [action, want] of Object.entries(EXPECTED)) {

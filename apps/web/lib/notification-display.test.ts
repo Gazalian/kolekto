@@ -173,3 +173,32 @@ describe("an official's own access changed (20261209100000)", () => {
     expect(getNotificationDeepLink("officer.access_changed", all)).toBeNull();
   });
 });
+
+describe("ownership hand-over (20261212100000)", () => {
+  const p = { community_slug: "unity-club", community_name: "Unity Club", outgoing_name: "Olu Owner", successor_name: "Pat Official" };
+
+  it("labels both events and opens Settings, where the offer is answered", () => {
+    expect(getNotificationLabel("ownership.succession_requested")).toBe("Ownership hand-over");
+    expect(getNotificationLabel("ownership.transferred")).toBe("You are now the owner");
+    expect(getNotificationDeepLink("ownership.succession_requested", p)).toBe("/c/unity-club/settings");
+    expect(getNotificationDeepLink("ownership.transferred", p)).toBe("/c/unity-club/settings");
+    expect(getNotificationDeepLink("ownership.transferred", { community_name: "Unity Club" })).toBeNull();
+  });
+
+  it("says who asked and for which community, with safe fallbacks", () => {
+    expect(getNotificationDescription("ownership.succession_requested", p)).toBe("Olu Owner has asked you to take over as owner of Unity Club");
+    expect(getNotificationDescription("ownership.succession_requested", {})).toBe("The owner has asked you to take over as owner of a community");
+    expect(getNotificationDescription("ownership.transferred", p)).toBe("You are now the owner of Unity Club");
+  });
+
+  it("20261212100100: a decline tells the owner who asked", () => {
+    expect(getNotificationLabel("ownership.succession_declined")).toBe("Hand-over declined");
+    expect(getNotificationDeepLink("ownership.succession_declined", p)).toBe("/c/unity-club/settings");
+    expect(getNotificationDescription("ownership.succession_declined", p)).toBe(
+      "Pat Official declined to take over as owner of Unity Club; you are still the owner",
+    );
+    expect(getNotificationDescription("ownership.succession_declined", {})).toBe(
+      "The person you chose declined to take over as owner of your community; you are still the owner",
+    );
+  });
+});

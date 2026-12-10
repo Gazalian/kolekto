@@ -57,6 +57,7 @@ import {
   parseAnnounceTarget,
   parseAccessChange,
   parseApproverChange,
+  parseOwnershipChange,
   parseAuditMessage,
   parseChangedFields,
   parseReminderBatchId,
@@ -952,6 +953,30 @@ async function readFacts(
         : [];
       return {
         payload: { communitySlug: cm?.slug ?? null, communityName: cm?.name ?? null, accessChange: change },
+        recipientHints: { termUserId: officer?.ok === true ? change.subjectUserId : null },
+      };
+    }
+
+    case "ownership.succession_requested":
+    case "ownership.transferred":
+    case "ownership.succession_declined": {
+      const change = parseOwnershipChange(msg.action, msg.after_state);
+      const [cm] = await sql<{ slug: string; name: string }[]>`
+        select slug, name from public.communities where id = ${msg.community_id}::uuid
+      `;
+      // The person named in the audit row must hold (or have held) an office
+      // in THIS community: a hand-over notice never goes to an account
+      // outside it, whatever the queue says.
+      const [officer] = change.subjectUserId
+        ? await sql<{ ok: boolean }[]>`
+            select exists (
+              select 1 from public.officer_terms ot
+              where ot.community_id = ${msg.community_id}::uuid and ot.user_id = ${change.subjectUserId}::uuid
+            ) as ok
+          `
+        : [];
+      return {
+        payload: { communitySlug: cm?.slug ?? null, communityName: cm?.name ?? null, ownershipChange: change },
         recipientHints: { termUserId: officer?.ok === true ? change.subjectUserId : null },
       };
     }
